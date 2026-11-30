@@ -1,5 +1,5 @@
 # Compile Spatial3D pour Windows à chaque push (sans FFmpeg : moteur temps réel seul) et publie un zip prêt à l'emploi
-# (onglet Actions > dernière exécution > Artifacts > Spatial3D-win64)
+# et un installateur Spatial3D-x.y.z-Setup.exe (onglet Actions > dernière exécution > Artifacts)
 name: Windows
 
 on:
@@ -48,6 +48,24 @@ jobs:
           name: Spatial3D-win64
           path: dist
 
+      - name: Installateur (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y | Out-Null }
+          if (-not (Test-Path $iscc)) { throw 'Inno Setup introuvable' }
+          $e = $null; [void][Management.Automation.Language.Parser]::ParseFile("$PWD/installer/vbcable.ps1", [ref]$null, [ref]$e)
+          if ($e) { $e | ForEach-Object { Write-Output "::error file=vbcable.ps1::$($_.Message)" }; exit 1 }
+          $v = (Select-String -Path CMakeLists.txt -Pattern 'project\(Spatial3D VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          & $iscc "/DAppVersion=$v" "/DSourceDir=..\dist" installer/Spatial3D.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC : code $LASTEXITCODE" }
+          Get-ChildItem installer-out | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Spatial3D-Setup
+          path: installer-out
+
       # Release automatique : quand la version de CMakeLists.txt n'a pas encore de tag, on cree
       # le tag vX.Y.Z et la Release avec le zip Windows pret a l'emploi.
       - name: Version
@@ -72,12 +90,18 @@ jobs:
           tag_name: v${{ steps.ver.outputs.version }}
           target_commitish: ${{ github.sha }}
           name: Spatial3D v${{ steps.ver.outputs.version }}
-          files: Spatial3D-v${{ steps.ver.outputs.version }}-win64.zip
+          files: |
+            installer-out/Spatial3D-${{ steps.ver.outputs.version }}-Setup.exe
+            Spatial3D-v${{ steps.ver.outputs.version }}-win64.zip
           body: |
-            Spatial3D pour Windows (64 bits) - BJMPC Informatique.
+            Spatial3D pour Windows 10/11 (64 bits) - BJMPC Informatique.
 
-            **Installation rapide**
-            1. Pour le mode temps reel, installez VB-Cable (https://vb-audio.com/Cable/) puis redemarrez.
-            2. Decompressez le zip et lancez `Spatial3D.exe`.
+            **Installation** : téléchargez `Spatial3D-${{ steps.ver.outputs.version }}-Setup.exe` et lancez-le.
+            Aucun droit administrateur pour Spatial3D ; il propose d'installer VB-Cable s'il manque (autorisation
+            administrateur, puis redémarrage). Une version déjà installée est mise à jour, réglages conservés.
+            Désinstallation depuis Paramètres > Applications (la sortie audio normale est remise).
 
-            Ou depuis les sources : double-clic sur `build-windows.bat` (installe tout et cree les raccourcis).
+            L'installateur n'est pas signé : si Windows SmartScreen affiche « Éditeur inconnu », cliquez sur
+            « Informations complémentaires » puis « Exécuter quand même ».
+
+            Version portable : décompressez le zip et lancez `Spatial3D.exe` (VB-Cable à installer soi-même).

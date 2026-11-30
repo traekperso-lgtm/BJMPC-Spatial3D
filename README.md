@@ -1,6 +1,6 @@
 # Spatial3D — spatialisation 3D pour Windows
 
-**BJMPC Informatique** · v0.7.1 · C++17
+**BJMPC Informatique** · v0.7.2 · C++17
 
 Spatial3D regarde comment le PC est équipé (casque, stéréo, 5.1, 7.1, 7.1.4…) et place chaque son de
 Windows au meilleur endroit possible sur **ce** matériel, en temps réel. Le moteur est conçu pour être
@@ -197,12 +197,30 @@ spatial3d-cli ambix.wav --ambisonique --sortie casque
 spatial3d-cli --temps-reel                 (son de Windows en direct, sans interface)
 ```
 
+## Installer
+
+Dans les [Releases](https://github.com/traekperso-lgtm/BJMPC-Spatial3D/releases), téléchargez
+`Spatial3D-<version>-Setup.exe` et lancez-le :
+
+- installation dans `%LOCALAPPDATA%\Spatial3D`, sans droits administrateur ; raccourcis Bureau et menu
+  Démarrer (*Spatial3D*, *Spatial3D - retablir le son*) ;
+- **VB-Cable** proposé s'il manque : téléchargé chez VB-Audio et installé (autorisation administrateur,
+  puis redémarrage de l'ordinateur) ;
+- **mise à jour** : relancez simplement le nouvel installateur. Spatial3D ouvert est arrêté, la sortie
+  audio normale est remise, les réglages (positions d'enceintes, options) sont conservés ;
+- **désinstallation** depuis Paramètres > Applications : Spatial3D est arrêté, la sortie audio normale
+  remise et le démarrage avec Windows retiré.
+
+L'installateur n'est pas signé : si SmartScreen affiche « Éditeur inconnu », cliquez sur
+« Informations complémentaires » puis « Exécuter quand même ».
+
 ## Compiler
 
 ### Le plus simple : GitHub Actions
 Poussez le dossier dans un dépôt GitHub : le workflow `.github/workflows/windows.yml` compile l'exe
-(avec HRTF SOFA), lance les tests et publie un zip `Spatial3D-win64` (exe + fichiers `.sofa`) dans
-l'onglet **Actions** ; chaque nouvelle version crée aussi une *Release*.
+(avec HRTF SOFA), lance les tests et publie un zip `Spatial3D-win64` (exe + fichiers `.sofa`) et
+l'installateur `Spatial3D-Setup` (Inno Setup, `installer/Spatial3D.iss`) dans l'onglet **Actions** ;
+chaque nouvelle version crée aussi une *Release* avec les deux.
 
 ### En local : double-clic sur `build-windows.bat`
 Le script fait tout, sans rien installer à la main :
