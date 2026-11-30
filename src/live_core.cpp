@@ -127,9 +127,9 @@ void AdaptiveResampler::dropOldest(double keep) {
 
 void DriftController::init(double inRate, double outRate, double marginMs, double maxMarginMs) {
     inRate_ = inRate; outRate_ = outRate; nominal_ = inRate / outRate;
-    margin_ = marginMs * 1e-3 * inRate; maxMargin_ = maxMarginMs * 1e-3 * inRate;
+    margin_ = std::max(marginMs, kFloorMs) * 1e-3 * inRate; maxMargin_ = std::max(maxMarginMs, kFloorMs) * 1e-3 * inRate;
     winLow_ = 1e18; winTime_ = 0; lastLow_ = margin_; integ_ = 0; adj_ = 0;
-    minMargin_ = std::min(margin_, 0.005 * inRate);   // plancher : 5 ms (ou moins si demandé)
+    minMargin_ = kFloorMs * 1e-3 * inRate;            // plancher : jamais moins de 12 ms
     quiet_ = 0; sinceUnderrun_ = 1e9; badMargin_ = 0;
 }
 
@@ -143,7 +143,7 @@ double DriftController::update(double residual, size_t outFrames) {
     winLow_ = std::min(winLow_, residual);
     winTime_ += outFrames / outRate_;
     quiet_ += outFrames / outRate_; sinceUnderrun_ += outFrames / outRate_;
-    if (sinceUnderrun_ > 600) badMargin_ = 0;            // 10 min sans coupure : on oublie
+    if (sinceUnderrun_ > kRememberSec) badMargin_ = 0;   // 30 min sans coupure : on oublie
     if (quiet_ >= 60 && margin_ > minMargin_) {          // 1 min sans coupure : 1 ms de moins
         const double next = std::max(minMargin_, margin_ - 0.001 * inRate_);
         if (next > badMargin_ + 0.5e-3 * inRate_) margin_ = next;

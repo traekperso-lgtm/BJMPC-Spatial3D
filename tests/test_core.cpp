@@ -491,8 +491,15 @@ static void testMarginTightening() {
     const double bumped = dc.marginMs();
     for (int k = 0; k < 100 * 300; ++k) dc.update(dc.marginFrames() + 200, 480);
     printf("  marge : 20 ms -> %.0f ms apres 5 min stables ; coupure -> %.0f ms ; 5 min plus tard %.0f ms\n", after, bumped, dc.marginMs());
-    CHECK(after <= 16 && after >= 5 && std::fabs(bumped - after - 3) < 0.01 && dc.marginMs() > after,
+    CHECK(after <= 16 && after >= DriftController::kFloorMs && std::fabs(bumped - after - 3) < 0.01 && dc.marginMs() > after,
           "Marge : se resserre seule et ne retombe pas sous le niveau d'une coupure recente");
+    // plancher : 1 h sans coupure ne descend pas sous 12 ms ; une marge demandée plus basse est relevée
+    DriftController lo; lo.init(48000, 48000, 30);
+    for (int k = 0; k < 100 * 3600; ++k) lo.update(lo.marginFrames() + 200, 480);
+    DriftController req; req.init(48000, 48000, 5);
+    printf("  plancher : 30 ms -> %.0f ms apres 1 h stable ; 5 ms demandees -> %.0f ms\n", lo.marginMs(), req.marginMs());
+    CHECK(std::fabs(lo.marginMs() - DriftController::kFloorMs) < 0.01 && std::fabs(req.marginMs() - DriftController::kFloorMs) < 0.01,
+          "Marge : plancher de 12 ms (robustesse aux pics des pilotes)");
 }
 
 // Casque : un haut-parleur virtuel rapproché sonne plus fort, plus loin plus faible

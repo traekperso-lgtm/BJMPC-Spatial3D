@@ -18,6 +18,7 @@
 #include "backends/imgui_impl_win32.h"
 
 #include <chrono>
+#include <deque>
 #include <future>
 #include <string>
 #include <vector>
@@ -263,6 +264,36 @@ void refreshDevices() {
     }
 }
 
+// Repli automatique : avec la latence minimale (périodes de ~3 ms), 3 coupures en 2 minutes (hors
+// démarrage) montrent que la machine ne tient pas ce rythme (pilote qui monopolise le processeur,
+// VB-Cable en retard…). On repasse en périodes standard de 10 ms, mémorisées, et on le dit.
+void autoFallbackToStandardLatency(const LiveEngine::Status& st) {
+    using Clock = std::chrono::steady_clock;
+    static bool tracking = false;
+    static Clock::time_point started;
+    static int last = 0;
+    static std::deque<Clock::time_point> hits;
+    const auto now = Clock::now();
+    if (!st.running) { tracking = false; hits.clear(); return; }
+    const int bad = st.underruns + st.captureGlitches;          // sortie + VB-Cable
+    if (!tracking) { tracking = true; started = now; last = bad; hits.clear(); return; }
+    if (bad > last) {
+        if (now - started > std::chrono::seconds(15))           // la 1re coupure au démarrage est normale
+            for (int i = last; i < bad; ++i) hits.push_back(now);
+        last = bad;
+    }
+    while (!hits.empty() && now - hits.front() > std::chrono::minutes(2)) hits.pop_front();
+    if (!g_m.settings.lowLatency || hits.size() < 3) return;
+    g_m.settings.lowLatency = false;
+    saveSettings(g_m.settings);
+    g_m.liveNotice = "Latence standard activée automatiquement : " + std::to_string(hits.size()) +
+                     " coupures en moins de 2 minutes avec la latence minimale. Recochez « Latence minimale » "
+                     "dans Options pour réessayer.";
+    tracking = false; hits.clear();
+    stopLive();
+    startLiveAsync();
+}
+
 void updateModel() {
     // fin d'un démarrage en arrière-plan
     if (g_liveStart.valid() && g_liveStart.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -293,6 +324,7 @@ void updateModel() {
     if (st.running && g_m.liveScene.out.speakers.empty()) g_m.liveScene = g_live.scene();
     if (!st.running) g_m.liveScene = Scene{};
     for (int i = 0; i < 32; ++i) { g_m.liveIn[i] = g_live.meters.in[i].exchange(0.f); g_m.liveOut[i] = g_live.meters.out[i].exchange(0.f); }
+    autoFallbackToStandardLatency(st);
 
     trayTip(g_m.liveRunning ? L"Spatial3D — son 3D actif" : L"Spatial3D");
 }
@@ -442,7 +474,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nShow) {
     g_m.settings = loadSettings();
     // interface simplifiée : le volume se règle dans Windows (synchronisé avec la carte), pas de gain caché
     g_m.settings.gainDb = 0; g_m.settings.followCableVolume = true;
-    g_m.settings.marginMs = std::min(g_m.settings.marginMs, 30);
+    g_m.settings.marginMs = std::clamp(g_m.settings.marginMs, 12, 30);
     g_m.sofaSupported = sofaSupported();
     refreshDevices();
     if (!tray) { ShowWindow(g_hwnd, nShow); UpdateWindow(g_hwnd); }

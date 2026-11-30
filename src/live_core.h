@@ -54,11 +54,16 @@ private:
 // Régulateur du rapport de rééchantillonnage
 class DriftController {
 public:
+    // Plancher de la marge : en dessous, le moindre pic d'un pilote (Wi-Fi, carte graphique…) ou un
+    // paquet de VB-Cable en retard suffit à vider le tampon. 12 ms laissent de la place à ces aléas.
+    static constexpr double kFloorMs = 12;
+    // Une coupure interdit de redescendre à ce niveau pendant 30 min (au lieu de 10)
+    static constexpr double kRememberSec = 1800;
     void init(double inRate, double outRate, double marginMs = 10, double maxMarginMs = 200);
     // À appeler après chaque bloc rendu, avec ce qui reste dans le tampon. Renvoie le rapport suivant.
     double update(double residualFrames, size_t outFrames);
     // Coupure : +3 ms de marge. Sans coupure, la marge redescend seule de 1 ms par minute jusqu'à
-    // son plancher (latence qui se resserre), sans repasser sous le niveau d'une coupure récente.
+    // son plancher (kFloorMs), sans repasser sous le niveau d'une coupure des 30 dernières minutes.
     void onUnderrun();
     double ratio() const { return nominal_ * (1.0 + adj_); }
     double ppm() const { return adj_ * 1e6; }

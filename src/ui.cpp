@@ -468,7 +468,7 @@ static void statusPill(const char* text, const ImVec4& col) {
 // ---------------------------------------------------------------------------------------------
 static void optionsSection(UiModel& m, UiActions& a) {
     ImGui::TextDisabled("WASAPI");
-    if (ImGui::Checkbox("Latence minimale", &m.settings.lowLatency)) a.settingsChanged = a.needRestart = true;
+    if (ImGui::Checkbox("Latence minimale", &m.settings.lowLatency)) { a.settingsChanged = a.needRestart = true; m.liveNotice.clear(); }
     helpMarker("Windows 10/11 : le moteur audio tourne à la période minimale du pilote (souvent 2,7 ms au lieu "
                "de 10 ms), en capture comme en sortie ; en exclusif, période matérielle minimale. Décochez si "
                "un vieux pilote produit des craquements.");
@@ -518,6 +518,7 @@ static void mainView(UiModel& m, UiActions& a, float s) {
     }
     if (!m.liveError.empty()) wrappedColored(kRed, m.liveError);
     if (!m.liveWarning.empty()) wrappedColored(kAmber, m.liveWarning);
+    if (!m.liveNotice.empty()) wrappedColored(kAmber, m.liveNotice);
     ImGui::Spacing();
 
     beginCard("##out");
@@ -553,15 +554,33 @@ static void mainView(UiModel& m, UiActions& a, float s) {
                                       m.volumeDigital ? "appliqué par Spatial3D (exclusif sans volume matériel)" : "synchronisé avec la carte son");
             }
             const int bad = m.underruns + m.captureGlitches;
-            snprintf(b, sizeof b, "%d", bad);
+            if (bad == 0) snprintf(b, sizeof b, "0");
+            else snprintf(b, sizeof b, "%d  (sortie %d · VB-Cable %d)", bad, m.underruns, m.captureGlitches);
             row("Coupures", b, bad > 3 ? &kAmber : bad == 0 ? &kGreen : nullptr);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%d fondues côté sortie (sans clic), %d pertes côté VB-Cable", m.underruns, m.captureGlitches);
+                ImGui::SetTooltip("Sortie : le tampon de Spatial3D s'est vidé (fondu sans clic, la marge grandit seule).\n"
+                                  "VB-Cable : son perdu avant Spatial3D (VB-Cable ou capture en retard).");
             row("WASAPI", m.liveOutputMode.rfind("exclusif", 0) == 0 ? "exclusif" : m.liveOutputMode.find("IAudioClient3") != std::string::npos ? "partagé faible latence" : "partagé");
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Capture : %s\nSortie : %s", m.liveCaptureMode.c_str(), m.liveOutputMode.c_str());
         }
         ImGui::EndTable();
+    }
+    // Conseil selon l'origine des coupures (la 1re au démarrage est normale)
+    if (m.liveRunning && m.underruns + m.captureGlitches > 1) {
+        ImGui::PushFont(font(F_SMALL));
+        ImGui::PushStyleColor(ImGuiCol_Text, kDim);
+        if (m.captureGlitches > m.underruns)
+            ImGui::TextWrapped("Coupures surtout côté VB-Cable : ouvrez « VB-Audio Virtual Cable Control Panel » et "
+                               "augmentez sa latence (Max Latency), puis redémarrez le son 3D.");
+        else if (m.settings.lowLatency)
+            ImGui::TextWrapped("Coupures côté sortie : la marge s'agrandit toute seule. Si elles continuent, Spatial3D "
+                               "repassera de lui-même en latence standard.");
+        else
+            ImGui::TextWrapped("Coupures côté sortie : la marge s'agrandit toute seule. Si elles continuent, un pilote "
+                               "monopolise sans doute le processeur (vérifiable avec LatencyMon).");
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
     }
     endCard();
     ImGui::Spacing();

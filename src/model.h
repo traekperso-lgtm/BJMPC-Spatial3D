@@ -14,7 +14,7 @@ struct Settings {
     double room = -1;                 // -1 = auto (15 % au casque, 0 sur enceintes)
     double gainDb = 0;
     std::string sofaPath;
-    int marginMs = 6;
+    int marginMs = 12;
     bool keepDefault = false;         // temps réel : ne pas basculer Windows sur VB-Cable
     bool exclusive = false;           // temps réel : sortie WASAPI en mode exclusif
     bool lowLatency = true;           // période WASAPI minimale (IAudioClient3 en partagé)
