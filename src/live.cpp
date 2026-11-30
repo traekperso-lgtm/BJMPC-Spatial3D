@@ -57,7 +57,7 @@ int runLive(const LiveArgs& a, std::atomic<bool>& stop) {
         saveSettings(s);
     }
     s.layout = a.sortie; s.sofaPath = a.sofa; s.spreadDeg = a.spread; s.room = a.room; s.gainDb = a.gainDb;
-    if (a.latencyMs != 6) s.marginMs = a.latencyMs;      // sinon : marge apprise mémorisée
+    if (a.latencyMs > 0) s.marginMs = a.latencyMs;       // sinon : marge apprise mémorisée
     s.keepDefault = a.keepDefault; s.exclusive = s.exclusive || a.exclusive;
     if (a.standardLatency) s.lowLatency = false;
 

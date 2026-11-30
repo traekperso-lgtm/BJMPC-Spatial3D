@@ -12,7 +12,7 @@ struct LiveArgs {
     std::string sortie = "auto";  // disposition forcée
     std::string sofa;
     double spread = 0, room = -1, gainDb = 0;
-    int latencyMs = 6;            // marge initiale (augmente seule après une coupure)
+    int latencyMs = 0;            // marge initiale (0 = marge apprise ; jamais moins de 12 ms)
     bool keepDefault = false;     // ne pas basculer la sortie par défaut de Windows sur VB-Cable
     bool exclusive = false;       // sortie WASAPI exclusive
     bool standardLatency = false; // désactive la période WASAPI minimale

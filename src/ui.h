@@ -20,13 +20,14 @@ struct UiModel {
     int outputSel = -1;          // index dans outputs (sortie réellement utilisée)
     bool vbCableInstalled = true;
     bool sofaSupported = false;
-    std::string version = "0.7.0";
+    std::string version = "0.7.1";
 
     // Temps réel
     bool liveRunning = false, liveIdle = true, liveStarting = false;
     double marginMs = 0, lowMs = 0, driftPpm = 0, inHz = 0;
     int underruns = 0, drops = 0, captureGlitches = 0;
     std::string liveError, liveWarning, liveOutputMode, liveCaptureMode;
+    std::string liveNotice;      // information de l'hôte (repli automatique en latence standard…)
     double capturePeriodMs = 0, processingMs = 0, outputBufferMs = 0, totalLatencyMs = 0;
     bool followVolume = false, windowsMuted = false;
     double windowsVolumeDb = 0, windowsVolumePct = 100;

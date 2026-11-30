@@ -31,7 +31,7 @@
 
 using namespace s3d;
 
-static const char* kVersion = "0.7.0";
+static const char* kVersion = "0.7.1";
 static std::atomic<bool> gStop{ false };
 
 #ifdef _WIN32
@@ -51,7 +51,7 @@ struct Args {
     bool forceAmbi = false, infoOnly = false, help = false, list = false;
     bool live = false, devices = false, configCable = false, restore = false, keepDefault = false, exclusive = false;
     std::string inName, outName;
-    double latency = 6;
+    double latency = 0;          // 0 = marge apprise (minimum 12 ms)
     bool standardLatency = false;
 };
 
@@ -75,7 +75,7 @@ static void usage() {
         "  --temps-reel            capte VB-Cable (7.1) et spatialise vers la vraie sortie\n"
         "  --vers <nom>            vraie sortie (partie du nom ; memorisee pour la suite)\n"
         "  --entree <nom>          autre entree que VB-Cable\n"
-        "  --latence <ms>          marge initiale (defaut 6, augmente seule si coupure)\n"
+        "  --latence <ms>          marge initiale (defaut 12, minimum 12, augmente seule si coupure)\n"
         "  --garder-sortie         ne pas basculer la sortie par defaut de Windows sur VB-Cable\n"
         "  --exclusif              sortie WASAPI exclusive (latence minimale, sans melangeur Windows)\n"
         "  --latence-standard      periodes WASAPI de 10 ms (si le pilote supporte mal la faible latence)\n"

@@ -1,6 +1,6 @@
 # Spatial3D — spatialisation 3D pour Windows
 
-**BJMPC Informatique** · v0.7.0 · C++17
+**BJMPC Informatique** · v0.7.1 · C++17
 
 Spatial3D regarde comment le PC est équipé (casque, stéréo, 5.1, 7.1, 7.1.4…) et place chaque son de
 Windows au meilleur endroit possible sur **ce** matériel, en temps réel. Le moteur est conçu pour être
@@ -108,8 +108,15 @@ horloge. Ce que fait Spatial3D pour éviter les pops :
   Kaiser polyphase** (48 points) : réponse plate à ±0,001 dB jusqu'à 18 kHz et rapport signal/bruit
   de 93 à 98 dB, là où l'ancienne interpolation cubique tombait à 29 dB à 10 kHz (−2,3 dB à 18 kHz) ;
 - **marge auto-ajustée dans les deux sens** : chaque coupure ajoute 3 ms ; sans coupure, la marge
-  redescend seule de 1 ms par minute jusqu'à 5 ms (sans repasser sous le niveau d'une coupure des
-  10 dernières minutes) : la latence se resserre d'elle-même tant que tout est stable ;
+  redescend seule de 1 ms par minute jusqu'à **12 ms** (sans repasser sous le niveau d'une coupure des
+  30 dernières minutes) : la latence se resserre tant que tout est stable, sans descendre au point où
+  le moindre pic d'un pilote (Wi-Fi, carte graphique…) vide le tampon ;
+- **repli automatique en latence standard** : avec la latence minimale, 3 coupures en moins de
+  2 minutes (hors démarrage) font repasser Spatial3D en périodes de 10 ms, mémorisées et signalées
+  dans la fenêtre (recochez « Latence minimale » pour réessayer) ;
+- **origine des coupures affichée** : « Coupures » détaille *sortie* (tampon de Spatial3D vidé) et
+  *VB-Cable* (son perdu avant Spatial3D), avec le conseil qui correspond (marge, latence de VB-Cable,
+  pilote qui monopolise le processeur) ;
 - **processus protégé** : priorité « au-dessus de la normale » et exclusion de l'économie d'énergie
   de Windows 11 (EcoQoS), qui bride les applications réduites ou en arrière-plan et provoque des
   craquements ;
@@ -146,7 +153,7 @@ Panel*). Simulations : 10 min, paquets de 0 à 40 ms et dérive de 150 ppm → 1
 aucune ; calages et afflux provoqués → coupures et sauts sans aucun clic.
 
 Options : `--vers "Realtek"` (choisir la vraie sortie, mémorisée), `--latence 40` (marge de départ plus
-grande), `--sortie casque`, `--garder-sortie` (ne pas toucher à la sortie par défaut),
+grande, 12 ms minimum), `--sortie casque`, `--garder-sortie` (ne pas toucher à la sortie par défaut),
 `--peripheriques` (liste des périphériques), `--exclusif` (sortie WASAPI exclusive),
 `--latence-standard` (périodes WASAPI de 10 ms).
 
@@ -241,7 +248,7 @@ Sous Linux (développement du moteur, rendu `--wav` uniquement) :
 | `src/wasapi_output.*` | Périphériques Windows, lecture et capture WASAPI (IAudioClient3 faible latence, exclusif), réglage 7.1 et sortie par défaut (IPolicyConfig) |
 | `src/live.*` | Mode temps réel : VB-Cable → moteur → vraie sortie, restauration à la fermeture |
 | `src/live_core.*` | Anneau SPSC, rééchantillonneur sinc polyphase, régulateur de dérive d'horloge (portable, testé) |
-| `tests/test_core.cpp` | 64 vérifications (HRTF interpolée, marge qui se resserre, distance au casque, HRTF, distances, fidélité du rééchantillonneur, positions d’enceintes, identités, downmix, hauteurs, Ambisonique, ITD/ILD, dérive, limiteur, absence de clics, anneau, convolution, WAV) |
+| `tests/test_core.cpp` | 65 vérifications (plancher de marge, HRTF interpolée, marge qui se resserre, distance au casque, HRTF, distances, fidélité du rééchantillonneur, positions d’enceintes, identités, downmix, hauteurs, Ambisonique, ITD/ILD, dérive, limiteur, absence de clics, anneau, convolution, WAV) |
 
 ## Limites connues
 

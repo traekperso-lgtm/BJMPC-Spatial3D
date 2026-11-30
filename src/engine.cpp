@@ -71,7 +71,7 @@ Settings loadSettings() {
     s.spreadDeg = num("etalement", 0);
     s.room = num("piece", -1);
     s.gainDb = num("volume", 0);
-    s.marginMs = (int)num("marge", 6);
+    s.marginMs = std::max(12, (int)num("marge", 12));   // anciennes versions : 6 ms, trop juste
     s.keepDefault = flag("garder_sortie", false);
     s.exclusive = flag("exclusif", false);
     s.lowLatency = flag("faible_latence", true);
@@ -352,7 +352,7 @@ bool LiveEngine::start(const Settings& s, std::string& err) {
         d.followVol = d.vol.start(d.cableIn.id, d.outEp.id, ve);
         if (!d.followVol && d.warning.empty()) d.warning = ve;
     }
-    d.stage.init(d.capCh, d.capRate, outRate, std::clamp(s.marginMs, 5, 200));
+    d.stage.init(d.capCh, d.capRate, outRate, std::clamp(s.marginMs, 12, 200));
     d.marginMs = d.stage.controller().marginMs();
     d.lim.init(outRate, d.renderer->outChannels());
     d.procMs = 1000.0 * (d.renderer->latencyFrames() + d.lim.latencyFrames()) / outRate
