@@ -24,6 +24,12 @@ Lancez **Spatial3D** (Bureau ou menu Démarrer). **Une seule fenêtre**, sans on
     présent. Le moteur binaural est reconstruit et échangé en direct, amorcé sur les dernières
     millisecondes de son et en fondu enchaîné : aucun trou, aucun clic.
   - Positions mémorisées ; double-clic ou « Positions d'origine » pour revenir aux angles ITU à 2,5 m.
+  - **Effet 8D** (casque, case à cocher, désactivé par défaut) : toute la scène tourne lentement autour
+    de la tête, un tour en 10 secondes, comme les morceaux « 8D ». Les sources glissent sur une couronne
+    de 24 haut-parleurs virtuels (HRTF et pièce comprises) avec des gains qui évoluent à chaque
+    échantillon : ni clic ni trou de niveau (le son reste naturellement plus faible derrière, comme
+    avec une vraie tête). C'est un effet pour la musique : il remplace le placement d'origine, à
+    désactiver pour les jeux et les films. Environ 3 % d'un cœur.
 
 Tout le reste est réglé pour la fidélité, sans curseur : image nette (aucun étalement), pièce
 virtuelle automatique au casque seulement, marge apprise toute seule, volume réglé dans Windows et
@@ -184,6 +190,7 @@ spatial3d-cli <fichier.wav> [options]
   --wav <fichier.wav>     rendu dans un fichier au lieu de la lecture
   --etalement <degres>    elargit chaque source (0-90)
   --piece <0..1>          piece virtuelle au casque (defaut 0.15)
+  --8d                    casque : effet 8D, la scene tourne autour de la tete (un tour en 10 s)
   --sofa <fichier.sofa>   HRTF mesuree pour le casque
   --ambisonique           force l'interpretation AmbiX
   --volume <dB>           gain general
@@ -270,7 +277,7 @@ Sous Linux (développement du moteur, rendu `--wav` uniquement) :
 | `src/wasapi_output.*` | Périphériques Windows, lecture et capture WASAPI (IAudioClient3 faible latence, exclusif), réglage 7.1 et sortie par défaut (IPolicyConfig) |
 | `src/live.*` | Mode temps réel : VB-Cable → moteur → vraie sortie, restauration à la fermeture |
 | `src/live_core.*` | Anneau SPSC, rééchantillonneur sinc polyphase, régulateur de dérive d'horloge (portable, testé) |
-| `tests/test_core.cpp` | 66 vérifications (plancher de marge, HRTF interpolée à la fraction d'échantillon, marge qui se resserre, distance au casque, HRTF, distances, fidélité du rééchantillonneur, positions d’enceintes, identités, downmix, hauteurs, Ambisonique, ITD/ILD, dérive, limiteur, absence de clics, anneau, convolution, WAV) |
+| `tests/test_core.cpp` | 68 vérifications (effet 8D, plancher de marge, HRTF interpolée à la fraction d'échantillon, marge qui se resserre, distance au casque, HRTF, distances, fidélité du rééchantillonneur, positions d’enceintes, identités, downmix, hauteurs, Ambisonique, ITD/ILD, dérive, limiteur, absence de clics, anneau, convolution, WAV) |
 
 ## Limites connues
 

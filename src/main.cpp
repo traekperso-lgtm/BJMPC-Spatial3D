@@ -50,6 +50,7 @@ struct Args {
     double spread = -1, room = -1, gainDb = 0;
     bool forceAmbi = false, infoOnly = false, help = false, list = false;
     bool live = false, devices = false, configCable = false, restore = false, keepDefault = false, exclusive = false;
+    bool rotate8d = false;
     std::string inName, outName;
     double latency = 0;          // 0 = marge apprise (minimum 12 ms)
     bool standardLatency = false;
@@ -66,6 +67,7 @@ static void usage() {
         "  --wav <fichier.wav>     rendu dans un fichier au lieu de la lecture\n"
         "  --etalement <degres>    elargit chaque source (0-90, defaut 0)\n"
         "  --piece <0..1>          piece virtuelle au casque (defaut 0.15)\n"
+        "  --8d                    casque : effet 8D, la scene tourne autour de la tete (un tour en 10 s)\n"
         "  --sofa <fichier.sofa>   HRTF mesuree pour le casque (au lieu de la KEMAR integree)\n"
         "  --ambisonique           traite le fichier comme de l'Ambisonique AmbiX (4 ou 9 canaux)\n"
         "  --volume <dB>           gain general (defaut 0)\n"
@@ -105,6 +107,7 @@ static bool parse(int argc, char** argv, Args& a, std::string& err) {
         else if (s == "--latence") { if (!nextD(a.latency)) return false; }
         else if (s == "--garder-sortie") a.keepDefault = true;
         else if (s == "--exclusif") a.exclusive = true;
+        else if (s == "--8d") a.rotate8d = true;
         else if (s == "--latence-standard") a.standardLatency = true;
         else if (s == "--peripheriques" || s == "--devices") a.devices = true;
         else if (s == "--configurer-cable") a.configCable = true;
@@ -133,7 +136,7 @@ int run(int argc, char** argv) {
         LiveArgs la;
         la.inputName = a.inName; la.outputName = a.outName; la.sortie = a.sortie; la.sofa = a.sofa;
         la.spread = a.spread >= 0 ? std::min(a.spread, 90.0) : 0; la.room = a.room; la.gainDb = a.gainDb;
-        la.latencyMs = (int)a.latency; la.keepDefault = a.keepDefault; la.exclusive = a.exclusive;
+        la.latencyMs = (int)a.latency; la.keepDefault = a.keepDefault; la.exclusive = a.exclusive; la.rotate8d = a.rotate8d;
         la.standardLatency = a.standardLatency;
         return runLive(la, gStop);
     }
@@ -196,6 +199,7 @@ int run(int argc, char** argv) {
     opt.spreadDeg = a.spread >= 0 ? std::min(a.spread, 90.0) : 0;
     opt.room = a.room >= 0 ? std::min(a.room, 1.0) : (out.headphones ? 0.15 : 0.0);
     opt.sofaPath = a.sofa;
+    opt.rotatePeriodSec = a.rotate8d && out.headphones ? kRotation8dPeriodSec : 0;
     auto renderer = makeRenderer(sources, dec.channels(), out, rate, opt, err);
     if (!renderer) { fprintf(stderr, "Erreur : %s\n", err.c_str()); return 1; }
     printf("\n%s\n", renderer->describe().c_str());

@@ -20,6 +20,7 @@ struct Settings {
     bool lowLatency = true;           // période WASAPI minimale (IAudioClient3 en partagé)
     std::string speakerPos;           // positions réelles des enceintes (voir parseSpeakerOverrides)
     bool followCableVolume = true;    // appliquer le volume / la sourdine Windows de CABLE Input
+    bool rotation8d = false;          // casque : effet 8D (la scène tourne, un tour en 10 s)
     // préférences de l'interface
     bool liveOnLaunch = false;
     bool closeToTray = true;

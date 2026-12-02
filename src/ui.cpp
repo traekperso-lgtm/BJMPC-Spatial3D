@@ -448,6 +448,14 @@ static void outputCombos(UiModel& m, UiActions& a) {
         m.settings.layout = kLayoutKeys[li];
         a.settingsChanged = a.needRestart = true;
     }
+    // Effet 8D : seulement au casque, désactivé par défaut (ce n'est plus le mixage d'origine)
+    const bool hp = m.liveRunning ? m.liveScene.out.headphones : m.previewLayout.headphones;
+    if (hp) {
+        if (ImGui::Checkbox("Effet 8D (musique)", &m.settings.rotation8d)) a.settingsChanged = a.needRestart = true;
+        helpMarker("Tout le son tourne lentement autour de la tête (un tour en 10 secondes), comme les morceaux "
+                   "« 8D ». C'est un effet : il remplace le placement d'origine. À désactiver pour les jeux et "
+                   "les films.");
+    }
 }
 
 

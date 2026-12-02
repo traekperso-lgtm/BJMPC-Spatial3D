@@ -15,6 +15,7 @@ struct LiveArgs {
     int latencyMs = 0;            // marge initiale (0 = marge apprise ; jamais moins de 12 ms)
     bool keepDefault = false;     // ne pas basculer la sortie par défaut de Windows sur VB-Cable
     bool exclusive = false;       // sortie WASAPI exclusive
+    bool rotate8d = false;        // casque : effet 8D
     bool standardLatency = false; // désactive la période WASAPI minimale
 };
 

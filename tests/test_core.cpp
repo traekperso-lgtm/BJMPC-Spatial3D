@@ -10,6 +10,7 @@
 #include "wav_reader.h"
 #include "wav_writer.h"
 #include <random>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -512,6 +513,60 @@ static void testHrtfInterpolation() {
           "HRTF interpolee : ITD a la fraction d'echantillon (pas de 0,1 deg sans saut), entre deux mesures exactement au milieu");
 }
 
+// Effet 8D : la scène tourne (une source à gauche passe à droite au bout d'un demi-tour), sans
+// trou de niveau ni clic ; désactivé, le rendu reste le rendu fidèle
+static void testRotation8d() {
+    const double fs = 48000;
+    VirtualSource s; s.az = 30; s.el = 0; s.w = { 1.f }; s.label = "AvG";
+    Layout hp = L("casque");
+    RenderOptions o; o.room = 0; o.rotatePeriodSec = 10;
+    std::string err;
+    auto r = makeRenderer({ s }, 1, hp, fs, o, err);
+    const size_t N = (size_t)(fs * 10), W = (size_t)(fs / 2);
+    std::vector<float> in(N), out(2 * N);
+    unsigned x = 7;
+    for (auto& v : in) { x = x * 1664525u + 1013904223u; v = ((x >> 8) / 16777216.f - 0.5f) * 0.5f; }
+    for (size_t f = 0; f < N; f += 480) r->process(&in[f], &out[2 * f], std::min<size_t>(480, N - f));
+    auto ild = [&](size_t from) {
+        double el = 0, er = 0;
+        for (size_t n = from; n < from + W; ++n) { el += out[2 * n] * out[2 * n]; er += out[2 * n + 1] * out[2 * n + 1]; }
+        return 10 * std::log10(el / er);
+    };
+    // niveau par fenêtres de 0,5 s sur tout le tour
+    double lo = 1e9, hi = -1e9;
+    for (size_t f = W; f + W <= N; f += W) {
+        double e = 0;
+        for (size_t n = f; n < f + W; ++n) e += out[2 * n] * out[2 * n] + out[2 * n + 1] * out[2 * n + 1];
+        lo = std::min(lo, 10 * std::log10(e)); hi = std::max(hi, 10 * std::log10(e));
+    }
+    // clic : pic isolé de la dérivée seconde, comparé à son niveau habituel
+    std::vector<double> d2;
+    for (size_t n = 2; n < N; ++n)
+        for (int c = 0; c < 2; ++c) d2.push_back(std::fabs(out[2 * n + c] - 2 * out[2 * (n - 1) + c] + out[2 * (n - 2) + c]));
+    std::vector<double> sorted = d2;
+    std::nth_element(sorted.begin(), sorted.begin() + sorted.size() * 999 / 1000, sorted.end());
+    const double p999 = sorted[sorted.size() * 999 / 1000];
+    const double mx = *std::max_element(d2.begin(), d2.end());
+    // référence : la même source immobile, tous les 15° (la tête rend un son plus fort sur le côté
+    // que derrière ; le 8D doit suivre cette variation naturelle sans y ajouter de creux)
+    double slo = 1e9, shi = -1e9;
+    for (int az = 0; az < 360; az += 15) {
+        VirtualSource f = s; f.az = az;
+        RenderOptions so; so.room = 0;
+        auto rs = makeRenderer({ f }, 1, hp, fs, so, err);
+        std::vector<float> o2(2 * W);
+        rs->process(in.data(), o2.data(), W);
+        double e = 0;
+        for (size_t n = 1000; n < W; ++n) e += o2[2 * n] * o2[2 * n] + o2[2 * n + 1] * o2[2 * n + 1];
+        slo = std::min(slo, 10 * std::log10(e)); shi = std::max(shi, 10 * std::log10(e));
+    }
+    const double ild0 = ild(0), ild5 = ild((size_t)(4.75 * fs));
+    printf("  effet 8D : ILD %.1f dB au depart (30 deg), %.1f dB apres un demi-tour ; niveau sur le tour %.1f dB d'ecart (tete immobile : %.1f dB) ; pic de derivee seconde %.1f x le 99,9e centile\n",
+           ild0, ild5, hi - lo, shi - slo, mx / p999);
+    CHECK(r && ild0 > 3 && ild5 < -3, "Effet 8D : la scene tourne (gauche puis droite apres un demi-tour)");
+    CHECK(hi - lo < (shi - slo) + 1.5 && mx < 3 * p999, "Effet 8D : niveau fidele a la tete (pas de creux ajoute), aucun clic");
+}
+
 // Marge : resserrement automatique sans coupure, +3 ms par coupure
 static void testMarginTightening() {
     DriftController dc; dc.init(48000, 48000, 20);
@@ -568,6 +623,7 @@ int main() {
     testDistanceAligner();
     testResamplerFidelity();
     testHrtfInterpolation();
+    testRotation8d();
     testMarginTightening();
     testVirtualDistance();
     testConvolver();

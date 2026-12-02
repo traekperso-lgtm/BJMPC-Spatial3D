@@ -293,11 +293,24 @@ public:
         std::vector<std::vector<float>> hl, hr;
         std::vector<float> L, R, rl, rr;
         bool ok = true;
-        for (int i : spatial_) {
-            if (!hrir(src[i].az, src[i].el, L, R)) { ok = false; break; }
+        // Effet 8D : couronne fixe de kRing haut-parleurs virtuels (tous les 15°, à 2,5 m) ; les
+        // sources y sont réparties à un angle qui tourne. Sinon : un haut-parleur virtuel par source.
+        rotate_ = opt.rotatePeriodSec > 0;
+        std::vector<VirtualSource> dirs;
+        if (rotate_) {
+            for (int r = 0; r < kRing; ++r) {
+                VirtualSource v; v.az = r * 360.0 / kRing; v.el = 0; v.dist = kDefaultSpeakerDist;
+                dirs.push_back(v);
+            }
+            rotStep_ = 2 * kPi / (opt.rotatePeriodSec * fs);   // radians par échantillon
+        } else {
+            for (int i : spatial_) dirs.push_back(src[i]);
+        }
+        for (const auto& d : dirs) {
+            if (!hrir(d.az, d.el, L, R)) { ok = false; break; }
             if (early > 0) {
                 double e2 = 1;
-                const auto refl = shoeboxReflections(src[i].az, src[i].el, src[i].dist);
+                const auto refl = shoeboxReflections(d.az, d.el, d.dist);
                 size_t need = L.size();
                 for (auto& r : refl) need = std::max(need, L.size() + (size_t)std::lround(r.delaySec * fs) + 1);
                 L.resize(need, 0.f); R.resize(need, 0.f);
@@ -321,7 +334,7 @@ public:
             }
             // distance : niveau en 1/r par rapport à 2,5 m (borné à ±6 dB) ; la part de pièce, elle,
             // augmente naturellement avec l'éloignement (sources images)
-            const float gd = (float)std::clamp(kDefaultSpeakerDist / std::max(0.1, src[i].dist), 0.5, 2.0);
+            const float gd = (float)std::clamp(kDefaultSpeakerDist / std::max(0.1, d.dist), 0.5, 2.0);
             for (auto& v : L) v *= gd;
             for (auto& v : R) v *= gd;
             hl.push_back(L); hr.push_back(R);
@@ -334,8 +347,15 @@ public:
             const int B = conv_.block();
             // tout est alloué ici : rien dans le fil audio
             vin_.assign((size_t)spatial_.size() * B, 0.f);
-            vptr_.resize(spatial_.size());
-            for (size_t k = 0; k < spatial_.size(); ++k) vptr_[k] = &vin_[k * B];
+            if (rotate_) {
+                ring_.assign((size_t)kRing * B, 0.f);
+                vptr_.resize(kRing);
+                for (int r = 0; r < kRing; ++r) vptr_[r] = &ring_[(size_t)r * B];
+                for (int i : spatial_) baseAz_.push_back(src[i].az * kPi / 180.0);
+            } else {
+                vptr_.resize(spatial_.size());
+                for (size_t k = 0; k < spatial_.size(); ++k) vptr_[k] = &vin_[k * B];
+            }
             lfeBlk_.assign(B, 0.f); monoBlk_.assign(B, 0.f);
             prevOut_.assign((size_t)B * 2, 0.f);               // latence d'un bloc
             blockOut_.assign((size_t)B * 2, 0.f);
@@ -345,7 +365,8 @@ public:
             useSofa_ = true;
             irLen_ = hl.empty() ? 0 : (int)hl[0].size();
         } else {
-            // repli : modèle paramétrique de tête sphérique (données intégrées illisibles)
+            // repli : modèle paramétrique de tête sphérique (données intégrées illisibles), sans 8D
+            rotate_ = false;
             for (int i : spatial_) {
                 const Vec3 p = dirVec(src[i].az, src[i].el);
                 ParamEar l, r;
@@ -382,6 +403,7 @@ public:
     void renderBlock() {
         const int B = conv_.block();
         std::fill(blockOut_.begin(), blockOut_.end(), 0.f);
+        if (rotate_) panOnRing();
         conv_.processBlock(vptr_.data(), blockOut_.data());
         // LFE vers les deux oreilles
         const float g = (float)opt_.lfeToMains;
@@ -430,7 +452,9 @@ public:
     std::string describe() const override {
         std::ostringstream ss;
         ss << "Rendu casque binaural (" << (useSofa_ ? "HRTF mesuree " + hrtfName_ + ", reponse " + std::to_string(irLen_) + " points avec reflexions precoces, latence " + std::to_string(conv_.block()) + " ech." : std::string("HRTF parametrique tete spherique"))
-           << ", piece " << (int)std::lround(opt_.room * 100) << " %)\n";
+           << ", piece " << (int)std::lround(opt_.room * 100) << " %"
+           << (rotate_ ? ", effet 8D : la scene tourne, un tour en " + std::to_string((int)std::lround(opt_.rotatePeriodSec)) + " s" : std::string())
+           << ")\n";
         for (int i : spatial_) {
             char b[96]; snprintf(b, sizeof b, "  %-18s -> source virtuelle az %4.0f el %3.0f\n", src_[i].label.c_str(), src_[i].az, src_[i].el);
             ss << b;
@@ -439,6 +463,44 @@ public:
         return ss.str();
     }
 private:
+    // Effet 8D : chaque source est répartie à puissance constante entre les deux points de la
+    // couronne qui encadrent son angle. Gains calculés au début et à la fin du bloc (la scène n'y
+    // tourne que d'environ 0,1°) puis glissés linéairement échantillon par échantillon : ni marche
+    // d'escalier, ni clic, et deux sinus seulement par source et par bloc.
+    void ringGains(double a, int& i0, float& g0, float& g1) const {
+        a = std::fmod(a, 2 * kPi);
+        if (a < 0) a += 2 * kPi;
+        const double pos = a * kRing / (2 * kPi);
+        i0 = std::min((int)pos, kRing - 1);
+        const double f = (pos - i0) * (kPi / 2);
+        g0 = (float)std::cos(f); g1 = (float)std::sin(f);
+    }
+    void panOnRing() {
+        const int B = conv_.block();
+        std::fill(ring_.begin(), ring_.end(), 0.f);
+        const float invB = 1.f / (float)B;
+        for (size_t k = 0; k < spatial_.size(); ++k) {
+            const float* v = &vin_[k * B];
+            // gains (sur toute la couronne, au plus 4 points non nuls) en début et en fin de bloc
+            int s0, e0; float sg0, sg1, eg0, eg1;
+            ringGains(baseAz_[k] + rot_, s0, sg0, sg1);
+            ringGains(baseAz_[k] + rot_ + B * rotStep_, e0, eg0, eg1);
+            const int pts[4] = { s0, (s0 + 1) % kRing, e0, (e0 + 1) % kRing };
+            for (int q = 0; q < 4; ++q) {
+                bool dup = false;
+                for (int r = 0; r < q; ++r) dup |= pts[r] == pts[q];
+                if (dup) continue;
+                const int p = pts[q];
+                const float gs = (p == s0 ? sg0 : 0.f) + (p == (s0 + 1) % kRing ? sg1 : 0.f);
+                const float ge = (p == e0 ? eg0 : 0.f) + (p == (e0 + 1) % kRing ? eg1 : 0.f);
+                if (gs == 0.f && ge == 0.f) continue;
+                float* dst = &ring_[(size_t)p * B];
+                const float dg = (ge - gs) * invB;
+                for (int n = 0; n < B; ++n) dst[n] += (gs + dg * (float)(n + 1)) * v[n];
+            }
+        }
+        rot_ = std::fmod(rot_ + B * rotStep_, 2 * kPi);
+    }
     // canaux d'entrée (et poids) qui alimentent une source virtuelle : 1 pour un canal, 4 à 9 en Ambisonique
     using Taps = std::vector<std::pair<int, float>>;
     Taps tapsOf(const VirtualSource& s) const {
@@ -477,6 +539,12 @@ private:
     std::vector<float> vin_, lfeBlk_, monoBlk_, prevOut_, blockOut_;
     std::vector<const float*> vptr_;
     size_t fill_ = 0;
+    // effet 8D
+    static constexpr int kRing = 24;
+    bool rotate_ = false;
+    double rot_ = 0, rotStep_ = 0;
+    std::vector<double> baseAz_;
+    std::vector<float> ring_;
     bool useSofa_ = false;        // convolution de réponses mesurées (KEMAR intégrée ou .sofa)
     int sofaLen_ = 0, irLen_ = 0;
     std::string hrtfName_;

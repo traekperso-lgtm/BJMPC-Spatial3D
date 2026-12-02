@@ -13,11 +13,17 @@
 
 namespace s3d {
 
+// Effet 8D : durée d'un tour complet de la scène autour de la tête
+static constexpr double kRotation8dPeriodSec = 10;
+
 struct RenderOptions {
     double spreadDeg = 0;       // élargissement des sources (haut-parleurs)
     double lfeToMains = 0.5;    // LFE redirigé vers les principales si pas de caisson (≈ -6 dB)
     double room = 0.15;         // dose de pièce virtuelle au casque (0 = sec)
     std::string sofaPath;       // HRTF mesurée (optionnelle)
+    // Casque, effet « 8D » : toute la scène tourne autour de la tête, un tour en `rotatePeriodSec`
+    // secondes (0 = désactivé, rendu fidèle). Ce n'est plus le mixage d'origine : pour la musique.
+    double rotatePeriodSec = 0;
 };
 
 class Renderer {

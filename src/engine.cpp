@@ -76,6 +76,7 @@ Settings loadSettings() {
     s.exclusive = flag("exclusif", false);
     s.lowLatency = flag("faible_latence", true);
     s.followCableVolume = flag("suivre_volume_windows", true);
+    s.rotation8d = flag("effet_8d", false);
     if (kv.count("positions")) s.speakerPos = kv["positions"];
     s.liveOnLaunch = flag("temps_reel_au_lancement", false);
     s.closeToTray = flag("fermer_dans_zone_notif", true);
@@ -96,6 +97,7 @@ void saveSettings(const Settings& s) {
       << "exclusif=" << (s.exclusive ? 1 : 0) << "\n"
       << "faible_latence=" << (s.lowLatency ? 1 : 0) << "\n"
       << "suivre_volume_windows=" << (s.followCableVolume ? 1 : 0) << "\n"
+      << "effet_8d=" << (s.rotation8d ? 1 : 0) << "\n"
       << "positions=" << s.speakerPos << "\n"
       << "temps_reel_au_lancement=" << (s.liveOnLaunch ? 1 : 0) << "\n"
       << "fermer_dans_zone_notif=" << (s.closeToTray ? 1 : 0) << "\n"
@@ -219,6 +221,7 @@ static RenderOptions optionsFor(const Settings& s, const Layout& out) {
     o.spreadDeg = 0;
     o.room = out.headphones ? 0.15 : 0.0;
     o.sofaPath = s.sofaPath;
+    o.rotatePeriodSec = out.headphones && s.rotation8d ? kRotation8dPeriodSec : 0;   // effet, sur demande
     return o;
 }
 
