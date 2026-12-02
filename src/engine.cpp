@@ -164,9 +164,16 @@ bool resolveOutput(const Settings& s, Endpoint& out, std::string& err) {
 static bool findCable(Endpoint& in, Endpoint& out, std::string& err) {
     std::vector<Endpoint> r, c;
     if (!listEndpoints(false, r, err) || !listEndpoints(true, c, err)) return false;
+    // Le VB-Cable classique d'abord (paire CABLE Input / CABLE Output du même pilote) : si un autre
+    // câble VB-Audio est installé (16 canaux, A+B…), ne pas prendre sa moitié par erreur
     bool a = false, b = false;
-    for (auto& e : r) if (e.isVbCable()) { in = e; a = true; break; }
-    for (auto& e : c) if (e.isVbCable()) { out = e; b = true; break; }
+    for (auto& e : r) if (e.isClassicVbCable()) { in = e; a = true; break; }
+    for (auto& e : c) if (e.isClassicVbCable()) { out = e; b = true; break; }
+    if (!a || !b) {
+        a = b = false;
+        for (auto& e : r) if (e.isVbCable()) { in = e; a = true; break; }
+        for (auto& e : c) if (e.isVbCable()) { out = e; b = true; break; }
+    }
     if (!a || !b) {
         err = "VB-Cable n'est pas installe (ou l'ordinateur n'a pas ete redemarre depuis son installation).";
         return false;

@@ -98,7 +98,7 @@ var
 begin
   if not VbChecked then begin
     VbPresent := Exec('powershell.exe',
-      '-NoProfile -Command "if (Get-CimInstance Win32_SoundDevice | Where-Object { $_.Name -like ''*VB-Audio Virtual Cable*'' }) { exit 0 } else { exit 1 }"',
+      '-NoProfile -Command "if (Get-CimInstance Win32_SoundDevice | Where-Object { $_.Name -eq ''VB-Audio Virtual Cable'' }) { exit 0 } else { exit 1 }"',
       '', SW_HIDE, ewWaitUntilTerminated, rc) and (rc = 0);
     VbChecked := True;
   end;

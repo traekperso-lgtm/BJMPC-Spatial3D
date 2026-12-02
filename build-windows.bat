@@ -148,7 +148,7 @@ exit /b 0
 
 :hasvbcable
 set "VBCABLE="
-powershell -NoProfile -Command "if (Get-CimInstance Win32_SoundDevice | Where-Object { $_.Name -like '*VB-Audio Virtual Cable*' }) { exit 0 } else { exit 1 }"
+powershell -NoProfile -Command "if (Get-CimInstance Win32_SoundDevice | Where-Object { $_.Name -eq 'VB-Audio Virtual Cable' }) { exit 0 } else { exit 1 }"
 if not errorlevel 1 set "VBCABLE=1"
 exit /b 0
 
@@ -157,7 +157,7 @@ echo       Telechargement de VB-Cable...
 set "VBDIR=%TEMP%\Spatial3D-vbcable"
 if exist "%VBDIR%" rmdir /s /q "%VBDIR%"
 mkdir "%VBDIR%"
-rem Pack46 (pilote 3.5.2, 31/10/2026 : 16 canaux, ARM64) ; Pack45 en secours
+rem VB-Cable classique : Pack46 (pilote 3.5.2 du 31/10/2026) ; Pack45 en secours
 curl -fL -o "%VBDIR%\vbcable.zip" https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip
 if errorlevel 1 curl -fL -o "%VBDIR%\vbcable.zip" https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip
 if errorlevel 1 (

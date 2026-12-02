@@ -19,7 +19,10 @@ struct Endpoint {
     uint32_t physicalMask = 0;   // « Configurer les haut-parleurs » (PKEY_AudioEndpoint_PhysicalSpeakers)
     int formFactor = -1;         // 1 = haut-parleurs, 3 = casque, 5 = micro-casque, 9 = HDMI…
     bool headphones = false;
-    bool isVbCable() const;      // « CABLE Input / CABLE Output (VB-Audio Virtual Cable) »
+    bool isVbCable() const;      // tout câble VB-Audio (jamais une « vraie » sortie)
+    // le VB-Cable classique, celui qu'utilise Spatial3D : « CABLE Input / CABLE Output
+    // (VB-Audio Virtual Cable) », à préférer aux autres câbles VB-Audio (16 canaux, A+B…)
+    bool isClassicVbCable() const;
     std::string formFactorName() const;
 };
 

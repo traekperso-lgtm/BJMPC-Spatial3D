@@ -130,6 +130,11 @@ bool Endpoint::isVbCable() const {
            name.rfind("CABLE Input", 0) == 0 || name.rfind("CABLE Output", 0) == 0;
 }
 
+bool Endpoint::isClassicVbCable() const {
+    static const std::string kSuffix = "(VB-Audio Virtual Cable)";
+    return name.size() >= kSuffix.size() && name.compare(name.size() - kSuffix.size(), kSuffix.size(), kSuffix) == 0;
+}
+
 std::string Endpoint::formFactorName() const {
     switch (formFactor) {
     case 0: return "peripherique reseau"; case 1: return "haut-parleurs"; case 2: return "sortie ligne";
