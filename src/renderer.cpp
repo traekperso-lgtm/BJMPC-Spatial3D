@@ -5,7 +5,7 @@
 #include "hrtf_builtin.h"
 #include <algorithm>
 #include <cmath>
-#include <complex>
+#include <cstring>
 #include <functional>
 #include <cstdio>
 #include <sstream>
@@ -331,9 +331,17 @@ public:
 #endif
         if (ok) {
             conv_.init(hl, hr, 128);   // blocs de 128 : 2,7 ms à 48 kHz
-            outFifo_.assign((size_t)conv_.block() * 2, 0.f);   // latence d'un bloc
-            inFifo_.reserve((size_t)16384 * in_);              // pas d'allocation dans le fil audio
-            outFifo_.reserve((size_t)16384 * 2);
+            const int B = conv_.block();
+            // tout est alloué ici : rien dans le fil audio
+            vin_.assign((size_t)spatial_.size() * B, 0.f);
+            vptr_.resize(spatial_.size());
+            for (size_t k = 0; k < spatial_.size(); ++k) vptr_[k] = &vin_[k * B];
+            lfeBlk_.assign(B, 0.f); monoBlk_.assign(B, 0.f);
+            prevOut_.assign((size_t)B * 2, 0.f);               // latence d'un bloc
+            blockOut_.assign((size_t)B * 2, 0.f);
+            fill_ = 0;
+            for (int i : spatial_) taps_.push_back(tapsOf(src[i]));
+            for (int i : lfe_) lfeTaps_.push_back(tapsOf(src[i]));
             useSofa_ = true;
             irLen_ = hl.empty() ? 0 : (int)hl[0].size();
         } else {
@@ -354,26 +362,43 @@ public:
     int outChannels() const override { return 2; }
     void process(const float* in, float* out, size_t frames) override {
         if (!useSofa_) { renderDirect(in, out, frames); return; }
-        // Mode SOFA : accumulation par blocs, sortie retardée d'un bloc
-        const int B = conv_.block();
-        inFifo_.insert(inFifo_.end(), in, in + frames * in_);
-        while (inFifo_.size() >= (size_t)B * in_) {
-            blockOut_.assign((size_t)B * 2, 0.f);
-            vk_.resize(spatial_.size());
-            for (size_t k = 0; k < spatial_.size(); ++k) {
-                v_.resize(B);
-                mixVirtual(src_[spatial_[k]], inFifo_.data(), B);
-                vk_[k] = v_;
+        // Réponses mesurées : entrée rangée directement par source dans le bloc en cours ; la sortie
+        // est celle du bloc précédent (latence d'exactement un bloc), sans file ni allocation.
+        const size_t B = (size_t)conv_.block();
+        size_t done = 0;
+        while (done < frames) {
+            const size_t n = std::min(frames - done, B - fill_);
+            const float* x = in + done * in_;
+            for (size_t k = 0; k < taps_.size(); ++k) gather(taps_[k], x, n, &vin_[k * B + fill_]);
+            if (!lfeTaps_.empty()) {
+                std::fill(&lfeBlk_[fill_], &lfeBlk_[fill_] + n, 0.f);
+                for (auto& t : lfeTaps_) gatherAdd(t, x, n, &lfeBlk_[fill_]);
             }
-            vkp_.resize(vk_.size());
-            for (size_t k = 0; k < vk_.size(); ++k) vkp_[k] = vk_[k].data();
-            conv_.processBlock(vkp_.data(), blockOut_.data());
-            addLfeAndRoom(inFifo_.data(), blockOut_.data(), B, &vk_);
-            inFifo_.erase(inFifo_.begin(), inFifo_.begin() + (size_t)B * in_);
-            outFifo_.insert(outFifo_.end(), blockOut_.begin(), blockOut_.end());
+            std::memcpy(out + done * 2, &prevOut_[fill_ * 2], sizeof(float) * n * 2);
+            fill_ += n; done += n;
+            if (fill_ == B) { renderBlock(); fill_ = 0; }
         }
-        std::copy(outFifo_.begin(), outFifo_.begin() + frames * 2, out);
-        outFifo_.erase(outFifo_.begin(), outFifo_.begin() + frames * 2);
+    }
+    void renderBlock() {
+        const int B = conv_.block();
+        std::fill(blockOut_.begin(), blockOut_.end(), 0.f);
+        conv_.processBlock(vptr_.data(), blockOut_.data());
+        // LFE vers les deux oreilles
+        const float g = (float)opt_.lfeToMains;
+        if (!lfeTaps_.empty())
+            for (int n = 0; n < B; ++n) { blockOut_[2 * n] += g * lfeBlk_[n]; blockOut_[2 * n + 1] += g * lfeBlk_[n]; }
+        // envoi mono vers la pièce virtuelle
+        if (opt_.room > 0 && !spatial_.empty()) {
+            const float sn = 1.f / std::sqrt((float)spatial_.size());
+            std::fill(monoBlk_.begin(), monoBlk_.end(), 0.f);
+            for (size_t k = 0; k < spatial_.size(); ++k) {
+                const float* v = &vin_[k * B];
+                for (int n = 0; n < B; ++n) monoBlk_[n] += v[n];
+            }
+            for (auto& m : monoBlk_) m *= sn;
+            room_.process(monoBlk_.data(), blockOut_.data(), B, (float)opt_.room);
+        }
+        prevOut_.swap(blockOut_);
     }
     void renderDirect(const float* in, float* out, size_t frames) {
         std::fill(out, out + frames * 2, 0.f);
@@ -387,14 +412,10 @@ public:
                 out[2 * n + 1] += e.second.tick(v_[n]);
             }
         }
-        addLfeAndRoom(in, out, frames, nullptr);
+        addLfeAndRoom(in, out, frames);
     }
-    // LFE vers les deux oreilles + envoi mono vers la pièce virtuelle
-    void addLfeAndRoom(const float* in, float* out, size_t frames, const std::vector<std::vector<float>>* vk) {
-        if (vk) {
-            mono_.assign(frames, 0.f);
-            for (auto& v : *vk) for (size_t n = 0; n < frames; ++n) mono_[n] += v[n];
-        }
+    // Repli paramétrique : LFE vers les deux oreilles + envoi mono (déjà dans mono_) vers la pièce
+    void addLfeAndRoom(const float* in, float* out, size_t frames) {
         v_.resize(frames);
         for (int i : lfe_) {
             mixVirtual(src_[i], in, frames);
@@ -418,6 +439,26 @@ public:
         return ss.str();
     }
 private:
+    // canaux d'entrée (et poids) qui alimentent une source virtuelle : 1 pour un canal, 4 à 9 en Ambisonique
+    using Taps = std::vector<std::pair<int, float>>;
+    Taps tapsOf(const VirtualSource& s) const {
+        Taps t;
+        for (int c = 0; c < in_; ++c) if (s.w[c] != 0.f) t.push_back({ c, s.w[c] });
+        return t;
+    }
+    void gather(const Taps& t, const float* x, size_t n, float* dst) const {
+        if (t.size() == 1 && t[0].second == 1.f) {          // cas courant : un canal tel quel
+            const int c = t[0].first;
+            for (size_t i = 0; i < n; ++i) dst[i] = x[i * in_ + c];
+            return;
+        }
+        std::fill(dst, dst + n, 0.f);
+        gatherAdd(t, x, n, dst);
+    }
+    void gatherAdd(const Taps& t, const float* x, size_t n, float* dst) const {
+        for (auto& [c, w] : t)
+            for (size_t i = 0; i < n; ++i) dst[i] += w * x[i * in_ + c];
+    }
     void mixVirtual(const VirtualSource& s, const float* in, size_t frames) {
         std::fill(v_.begin(), v_.end(), 0.f);
         for (int c = 0; c < in_; ++c) {
@@ -432,13 +473,15 @@ private:
     std::vector<int> spatial_, lfe_;
     std::vector<std::pair<ParamEar, ParamEar>> param_;
     PartitionedConvolver conv_;
-    std::vector<const float*> vkp_;
+    std::vector<Taps> taps_, lfeTaps_;
+    std::vector<float> vin_, lfeBlk_, monoBlk_, prevOut_, blockOut_;
+    std::vector<const float*> vptr_;
+    size_t fill_ = 0;
     bool useSofa_ = false;        // convolution de réponses mesurées (KEMAR intégrée ou .sofa)
     int sofaLen_ = 0, irLen_ = 0;
     std::string hrtfName_;
     RoomReverb room_;
-    std::vector<float> v_, mono_, inFifo_, outFifo_, blockOut_;
-    std::vector<std::vector<float>> vk_;
+    std::vector<float> v_, mono_;          // repli paramétrique
 };
 
 std::unique_ptr<Renderer> makeRenderer(const std::vector<VirtualSource>& src, int inCh, const Layout& out,

@@ -47,7 +47,6 @@ private:
     double pos_ = 1.0;
     static constexpr int kPhases = 256;
     std::vector<float> tab_;                  // (kPhases + 1) x 2*kHalf coefficients
-    std::vector<float> coef_;                 // coefficients de la trame en cours
     void buildTable(double cutoff);
 };
 

@@ -1,6 +1,6 @@
 # Spatial3D — spatialisation 3D pour Windows
 
-**BJMPC Informatique** · v0.7.2 · C++17
+**BJMPC Informatique** · v0.8.0 · C++17
 
 Spatial3D regarde comment le PC est équipé (casque, stéréo, 5.1, 7.1, 7.1.4…) et place chaque son de
 Windows au meilleur endroit possible sur **ce** matériel, en temps réel. Le moteur est conçu pour être
@@ -56,14 +56,18 @@ La ligne de commande reste disponible : `spatial3d-cli` (voir plus bas).
    - **Casque** → **binaural mesuré**. Chaque source virtuelle reçoit la réponse d'une vraie tête :
      l'**HRTF KEMAR** (MIT Media Lab, 710 directions) est **intégrée au programme**, égalisée en champ
      diffus (le timbre reste neutre, seule la direction change). Entre deux directions mesurées, les trois
-     réponses voisines sont alignées puis mélangées (écart de temps entre oreilles continu, à
-     l'échantillon près) : un haut-parleur virtuel tombe exactement à l'angle voulu. Un fichier `.sofa` d'une autre tête
+     mesures qui **entourent** la direction voulue (triangle sur la sphère) sont mélangées selon leurs
+     coordonnées barycentriques, après avoir été recalées **à la fraction d'échantillon** sur leur
+     début (sinc fenêtrée) : l'écart de temps entre oreilles (ITD) varie de façon continue, sans
+     palier de 21 µs (au plus 1 µs par pas de 0,1°, 32,5° tombe à 0,3 µs du milieu de 30° et 35°),
+     et un haut-parleur virtuel ou une réflexion tombe exactement à l'angle voulu. Un fichier `.sofa` d'une autre tête
      peut la remplacer (version compilée avec libmysofa). À chaque haut-parleur virtuel s'ajoutent les
      **réflexions précoces d'un salon** (murs, sol, plafond, méthode des sources images, chacune avec
      sa propre direction HRTF), puis une réverbération FDN discrète : le son sort de la tête au lieu
      de rester « dans le crâne ». Le tout est appliqué par **convolution partitionnée uniforme** (blocs
-     de 128 échantillons : 2,7 ms de latence, les deux oreilles en une seule FFT complexe ; environ 2 %
-     d'un cœur pour du 7.1).
+     de 128 échantillons : 2,7 ms de latence ; deux sources par FFT directe, les deux oreilles dans une
+     seule FFT inverse, calcul vectorisé : environ 1 % d'un cœur pour du 7.1 au casque, pièce comprise,
+     2,5 fois moins qu'en 0.7). Les 710 réponses restent en 16 bits dans l'exécutable, lues à la demande.
    - **LFE** → caisson s'il existe, sinon avant gauche/droite à −6 dB.
 4. **Sécurité** : limiteur crête en sortie (pas de saturation quand on replie 12 canaux sur 2).
 
@@ -261,12 +265,12 @@ Sous Linux (développement du moteur, rendu `--wav` uniquement) :
 | `src/vbap.*` | VBAP 2D/3D, enveloppe convexe, enceintes imaginaires, étalement MDAP |
 | `src/renderer.*` | Rendu enceintes (matrice de gains) et casque (HRTF mesurée + réflexions précoces) |
 | `src/hrtf_builtin.*` | HRTF KEMAR intégrée (`res/hrtf_kemar_48k.bin`, fabriquée par `tools/make_hrtf.py`) |
-| `src/convolver.*` | FFT et convolution partitionnée uniforme (overlap-save, bloc de 128) |
+| `src/convolver.*` | FFT et convolution partitionnée uniforme (overlap-save, bloc de 128, deux sources par FFT) |
 | `src/dsp.*` | Pièce virtuelle FDN, limiteur à anticipation, FTZ/DAZ |
 | `src/wasapi_output.*` | Périphériques Windows, lecture et capture WASAPI (IAudioClient3 faible latence, exclusif), réglage 7.1 et sortie par défaut (IPolicyConfig) |
 | `src/live.*` | Mode temps réel : VB-Cable → moteur → vraie sortie, restauration à la fermeture |
 | `src/live_core.*` | Anneau SPSC, rééchantillonneur sinc polyphase, régulateur de dérive d'horloge (portable, testé) |
-| `tests/test_core.cpp` | 65 vérifications (plancher de marge, HRTF interpolée, marge qui se resserre, distance au casque, HRTF, distances, fidélité du rééchantillonneur, positions d’enceintes, identités, downmix, hauteurs, Ambisonique, ITD/ILD, dérive, limiteur, absence de clics, anneau, convolution, WAV) |
+| `tests/test_core.cpp` | 66 vérifications (plancher de marge, HRTF interpolée à la fraction d'échantillon, marge qui se resserre, distance au casque, HRTF, distances, fidélité du rééchantillonneur, positions d’enceintes, identités, downmix, hauteurs, Ambisonique, ITD/ILD, dérive, limiteur, absence de clics, anneau, convolution, WAV) |
 
 ## Limites connues
 

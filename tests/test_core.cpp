@@ -460,26 +460,56 @@ static void testResamplerFidelity() {
     CHECK(std::fabs(g1) < 0.01 && std::fabs(g10) < 0.05 && std::fabs(g18) < 0.2, "Reechantillonneur : bande passante plate jusqu'a 18 kHz");
 }
 
-// HRTF interpolée : l'écart de temps entre oreilles varie sans à-coup d'un degré à l'autre
-static void testHrtfInterpolation() {
-    auto onset = [](const std::vector<float>& x) {
-        float pk = 0; for (float v : x) pk = std::max(pk, std::fabs(v));
-        for (size_t i = 0; i < x.size(); ++i) if (std::fabs(x[i]) >= 0.1f * pk) return (int)i;
-        return 0;
-    };
+// HRTF interpolée : l'écart de temps entre oreilles (ITD) varie sans à-coup d'un degré à l'autre,
+// à la fraction d'échantillon près, et une direction entre deux mesures tombe exactement entre elles
+// ITD par intercorrélation des deux oreilles, sous 1,5 kHz (là où l'oreille s'en sert), affinée
+// par interpolation parabolique du maximum
+static double itdUs(double az, double el) {
     std::vector<float> L, R;
-    int prev = 0, maxJump = 0;
+    builtinHrir(az, el, 48000, L, R);
+    auto lp = [](const std::vector<float>& x) {
+        std::vector<double> y(x.size());
+        const double a = std::exp(-2 * 3.14159265358979 * 1500 / 48000.0);
+        double s1 = 0, s2 = 0;
+        for (size_t i = 0; i < x.size(); ++i) { s1 = (1 - a) * x[i] + a * s1; s2 = (1 - a) * s1 + a * s2; y[i] = s2; }
+        return y;
+    };
+    const auto l = lp(L), r = lp(R);
+    double c[81]; int best = 0;
+    for (int k = -40; k <= 40; ++k) {
+        double s = 0;
+        for (int n = 0; n < (int)l.size(); ++n) { const int m = n + k; if (m >= 0 && m < (int)r.size()) s += l[n] * r[m]; }
+        c[k + 40] = s;
+        if (s > c[best + 40] || k == -40) best = k;
+    }
+    double fr = 0;
+    if (best > -40 && best < 40) { const double a = c[best + 39], b = c[best + 40], d = c[best + 41]; fr = 0.5 * (a - d) / (a - 2 * b + d); }
+    return (best + fr) / 48000.0 * 1e6;
+}
+static void testHrtfInterpolation() {
+    double prev = itdUs(0, 0), maxJump = 0;
     bool mono = true;
-    for (int az = 0; az <= 90; ++az) {
-        builtinHrir(az, 0, 48000, L, R);
-        const int itd = onset(R) - onset(L);
-        if (az > 0) { maxJump = std::max(maxJump, std::abs(itd - prev)); if (itd < prev - 1) mono = false; }
+    for (int az = 1; az <= 90; ++az) {
+        const double itd = itdUs(az, 0);
+        maxJump = std::max(maxJump, std::fabs(itd - prev));
+        if (itd < prev - 5) mono = false;
         prev = itd;
     }
+    // hauteur : entre les anneaux mesurés tous les 10°, l'ITD varie aussi sans à-coup
+    double prevE = itdUs(60, 0), maxJumpE = 0;
+    for (int el = 1; el <= 40; ++el) { const double v = itdUs(60, el); maxJumpE = std::max(maxJumpE, std::fabs(v - prevE)); prevE = v; }
+    // pas fins entre deux mesures (30° et 35°) : ITD continue, et 32,5° exactement au milieu
+    double prevF = itdUs(30, 0), maxJumpF = 0;
+    for (int i = 1; i <= 50; ++i) { const double v = itdUs(30 + 0.1 * i, 0); maxJumpF = std::max(maxJumpF, std::fabs(v - prevF)); prevF = v; }
+    const double i30 = itdUs(30, 0), i35 = itdUs(35, 0), i325 = itdUs(32.5, 0);
+    std::vector<float> L, R;
     builtinHrir(0, 45, 48000, L, R);                        // entre les anneaux 40° et 50° mesurés
     double e = 0; for (float v : L) e += v * v;
-    printf("  HRTF interpolee : ITD de 0 a %d ech. sur 0-90 deg, saut max %d ech.\n", prev, maxJump);
-    CHECK(mono && maxJump <= 2 && e > 0.01, "HRTF interpolee : ITD continue, hauteur 45 deg reconstruite");
+    printf("  HRTF interpolee : ITD 0 -> %.0f us sur 0-90 deg ; saut max %.1f us/deg (azimut), %.1f us/deg (hauteur), %.2f us/0,1 deg ; 32,5 deg : %.1f us (milieu de 30 et 35 deg : %.1f)\n",
+           prev, maxJump, maxJumpE, maxJumpF, i325, 0.5 * (i30 + i35));
+    CHECK(mono && maxJump <= 20 && maxJumpE <= 20 && e > 0.01, "HRTF interpolee : ITD continue (moins de 20 us par degre), hauteur 45 deg reconstruite");
+    CHECK(maxJumpF <= 3 && std::fabs(i325 - 0.5 * (i30 + i35)) <= 2.0,
+          "HRTF interpolee : ITD a la fraction d'echantillon (pas de 0,1 deg sans saut), entre deux mesures exactement au milieu");
 }
 
 // Marge : resserrement automatique sans coupure, +3 ms par coupure

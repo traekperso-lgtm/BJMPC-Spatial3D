@@ -64,7 +64,6 @@ void AdaptiveResampler::setNominalRatio(double ratio) {
 void AdaptiveResampler::init(int channels, size_t capacityFrames) {
     ch_ = channels;
     buf_.reserve(capacityFrames * channels);   // les ajouts suivants ne réallouent pas
-    coef_.assign(2 * kHalf, 0.f);
     if (tab_.empty()) buildTable(0.915);
     reset();
 }
@@ -82,28 +81,47 @@ double AdaptiveResampler::available() const {
     return std::max(0.0, frames - kHalf - pos_);
 }
 
+// Noyau du rééchantillonneur, déroulé à la compilation pour 2, 6 et 8 canaux (les cas courants) :
+// coefficients interpolés à la volée (pas de tableau intermédiaire), accumulateurs en registres.
+template <int C>
+static size_t pullKernel(const float* buf, size_t nIn, double& pos, const float* tab, int ch,
+                         float* out, size_t frames, double ratio, int half, int phases) {
+    const int N = 2 * half;
+    const int CH = C > 0 ? C : ch;
+    size_t n = 0;
+    float acc[32];
+    for (; n < frames; ++n) {
+        const size_t i = (size_t)pos;
+        if (i + half >= nIn) break;                      // plus assez d'entrée
+        const double fp = (pos - (double)i) * phases;
+        const int p = std::min((int)fp, phases - 1);
+        const float t = (float)(fp - p);
+        const float* r0 = tab + (size_t)p * N;
+        const float* r1 = r0 + N;
+        const float* x = buf + (i - (half - 1)) * CH;
+        for (int c = 0; c < CH; ++c) acc[c] = 0.f;
+        for (int k = 0; k < N; ++k) {
+            const float g = r0[k] + t * (r1[k] - r0[k]);
+            const float* xk = x + (size_t)k * CH;
+            for (int c = 0; c < CH; ++c) acc[c] += g * xk[c];
+        }
+        float* o = out + n * CH;
+        for (int c = 0; c < CH; ++c) o[c] = acc[c];
+        pos += ratio;
+    }
+    return n;
+}
+
 size_t AdaptiveResampler::pull(float* out, size_t frames, double ratio) {
     const size_t nIn = buf_.size() / ch_;
-    const int N = 2 * kHalf;
-    size_t n = 0;
-    for (; n < frames; ++n) {
-        const size_t i = (size_t)pos_;
-        if (i + kHalf >= nIn) break;                     // plus assez d'entrée
-        const double fp = (pos_ - (double)i) * kPhases;
-        const int p = std::min((int)fp, kPhases - 1);
-        const float t = (float)(fp - p);
-        const float* r0 = &tab_[(size_t)p * N];
-        const float* r1 = r0 + N;
-        for (int k = 0; k < N; ++k) coef_[k] = r0[k] + t * (r1[k] - r0[k]);
-        const float* x = &buf_[(i - (kHalf - 1)) * ch_];
-        float* o = out + n * ch_;
-        for (int c = 0; c < ch_; ++c) o[c] = 0.f;
-        for (int k = 0; k < N; ++k) {
-            const float g = coef_[k];
-            const float* xk = x + (size_t)k * ch_;
-            for (int c = 0; c < ch_; ++c) o[c] += g * xk[c];
-        }
-        pos_ += ratio;
+    size_t n;
+    switch (ch_) {
+    case 2: n = pullKernel<2>(buf_.data(), nIn, pos_, tab_.data(), ch_, out, frames, ratio, kHalf, kPhases); break;
+    case 6: n = pullKernel<6>(buf_.data(), nIn, pos_, tab_.data(), ch_, out, frames, ratio, kHalf, kPhases); break;
+    case 8: n = pullKernel<8>(buf_.data(), nIn, pos_, tab_.data(), ch_, out, frames, ratio, kHalf, kPhases); break;
+    default:
+        if (ch_ <= 32) { n = pullKernel<0>(buf_.data(), nIn, pos_, tab_.data(), ch_, out, frames, ratio, kHalf, kPhases); break; }
+        n = 0;
     }
     // Compactage : on garde l'historique nécessaire au filtre
     const size_t ip = (size_t)pos_;

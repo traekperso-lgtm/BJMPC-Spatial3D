@@ -20,7 +20,7 @@ struct UiModel {
     int outputSel = -1;          // index dans outputs (sortie réellement utilisée)
     bool vbCableInstalled = true;
     bool sofaSupported = false;
-    std::string version = "0.7.2";
+    std::string version = "0.8.0";
 
     // Temps réel
     bool liveRunning = false, liveIdle = true, liveStarting = false;
