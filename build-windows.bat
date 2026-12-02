@@ -157,7 +157,9 @@ echo       Telechargement de VB-Cable...
 set "VBDIR=%TEMP%\Spatial3D-vbcable"
 if exist "%VBDIR%" rmdir /s /q "%VBDIR%"
 mkdir "%VBDIR%"
-curl -fL -o "%VBDIR%\vbcable.zip" https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip
+rem Pack46 (pilote 3.5.2, 31/10/2026 : 16 canaux, ARM64) ; Pack45 en secours
+curl -fL -o "%VBDIR%\vbcable.zip" https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip
+if errorlevel 1 curl -fL -o "%VBDIR%\vbcable.zip" https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip
 if errorlevel 1 (
   echo       Telechargement impossible : installez-le depuis https://vb-audio.com/Cable/
   exit /b 0
