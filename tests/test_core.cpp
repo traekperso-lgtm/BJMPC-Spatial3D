@@ -628,6 +628,24 @@ int main() {
     testLimiter();
     testLiveStage();
     testSpscRing();
+    {
+        const std::vector<int> ids{ CH_FL, CH_TFL, CH_LFE };
+        auto v = sourcesFromChannels(ids);
+        const double native = v[1].el;
+        SpeakerOverrides o;
+        o[kVirtualSpeakersKey][CH_FL] = SpeakerPos{ 30, 2.5, 60, true };
+        o[kVirtualSpeakersKey][CH_TFL] = SpeakerPos{ 40, 2.0 };
+        o[kVirtualSpeakersKey][CH_LFE] = SpeakerPos{ 0, 2.5, 60, true };
+        applyVirtualSpeakerOverrides(v, ids, formatSpeakerOverrides(o));
+        CHECK(v[0].el == 60, "Hauteur casque memorisee");
+        CHECK(native > 0 && v[1].el == native, "Ancien format : hauteur native preservee");
+        CHECK(v[2].el == 0, "LFE intact");
+        CHECK(parseSpeakerOverrides("casque|0:30^-90").at("casque").at(0).el == -30, "Borne basse");
+        CHECK(parseSpeakerOverrides("casque|0:30^nan").empty(), "Hauteur invalide refusee");
+        o[kVirtualSpeakersKey][CH_TFL] = SpeakerPos{ 40, 2.0, 0, true };
+        applyVirtualSpeakerOverrides(v, ids, formatSpeakerOverrides(o));
+        CHECK(v[1].el == 0, "Hauteur nulle explicite");
+    }
     testSpeakerOverrides();
     testBuiltinHrtf();
     testDistanceAligner();

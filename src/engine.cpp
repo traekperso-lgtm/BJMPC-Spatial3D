@@ -542,7 +542,7 @@ bool LiveEngine::moveVirtualSpeakers(const std::vector<VirtualSource>& src) {
     auto& d = *d_;
     if (!d.scene.out.headphones || src.size() != d.sources.size()) return false;
     std::vector<VirtualSource> ns = d.sources;
-    for (size_t k = 0; k < ns.size(); ++k) { ns[k].az = src[k].az; ns[k].dist = src[k].dist; }
+    for (size_t k = 0; k < ns.size(); ++k) { ns[k].az = src[k].az; ns[k].el = src[k].el; ns[k].dist = src[k].dist; }
     delete d.retired.exchange(nullptr);
     std::string err;
     auto r = makeRenderer(ns, d.capCh, d.scene.out, d.outRate, d.opt, err);

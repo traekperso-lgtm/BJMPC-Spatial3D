@@ -161,6 +161,15 @@ SpeakerOverrides parseSpeakerOverrides(const std::string& spec) {
             if (at != std::string::npos) p.dist = atof(kv.c_str() + at + 1);
             if (!std::isfinite(p.az) || !std::isfinite(p.dist)) continue;
             p.dist = std::min(kMaxSpeakerDist, std::max(kMinSpeakerDist, p.dist));
+            const size_t up = kv.find('^', c);
+            if (up != std::string::npos) {
+                const char* first = kv.c_str() + up + 1;
+                char* end = nullptr;
+                const double el = std::strtod(first, &end);
+                if (end == first || *end != 0 || !std::isfinite(el)) continue;
+                p.el = std::clamp(el, -30.0, 90.0);
+                p.hasEl = true;
+            }
             m[atoi(kv.c_str())] = p;
         }
         if (m.empty()) o.erase(part.substr(0, bar));
@@ -181,7 +190,12 @@ std::string formatSpeakerOverrides(const SpeakerOverrides& o) {
                 snprintf(b, sizeof b, "%s%d:%.0f@%.2f", first ? "" : ",", id, p.az, p.dist);
             else
                 snprintf(b, sizeof b, "%s%d:%.0f", first ? "" : ",", id, p.az);
-            s += b; first = false;
+            s += b;
+            if (p.hasEl && name == kVirtualSpeakersKey) {
+                snprintf(b, sizeof b, "^%.0f", p.el);
+                s += b;
+            }
+            first = false;
         }
     }
     return s;

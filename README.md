@@ -1,6 +1,6 @@
 # Spatial3D — spatialisation 3D pour Windows
 
-**BJMPC Informatique** · v0.8.0 · C++17
+**BJMPC Informatique** · v0.8.2 · C++17
 
 Spatial3D regarde comment le PC est équipé (casque, stéréo, 5.1, 7.1, 7.1.4…) et place chaque son de
 Windows au meilleur endroit possible sur **ce** matériel, en temps réel. Le moteur est conçu pour être
@@ -23,6 +23,9 @@ Lancez **Spatial3D** (Bureau ou menu Démarrer). **Une seule fenêtre**, sans on
     vous, en angle et en distance : plus loin = plus faible et plus de pièce, plus près = plus
     présent. Le moteur binaural est reconstruit et échangé en direct, amorcé sur les dernières
     millisecondes de son et en fondu enchaîné : aucun trou, aucun clic.
+  - **Hauteur au casque** — clic droit sur une source pour choisir de −30° à +75°.
+    Coupez l’effet 8D. Le réglage déplace le canal complet, sans décoder les objets Atmos.
+    La hauteur native est conservée à défaut de réglage. Le caisson reste inchangé.
   - Positions mémorisées ; double-clic ou « Positions d'origine » pour revenir aux angles ITU à 2,5 m.
   - **Effet 8D** (casque, case à cocher, désactivé par défaut) : toute la scène tourne lentement autour
     de la tête, un tour en 10 secondes, comme les morceaux « 8D ». Les sources glissent sur une couronne
@@ -277,7 +280,7 @@ Sous Linux (développement du moteur, rendu `--wav` uniquement) :
 | `src/wasapi_output.*` | Périphériques Windows, lecture et capture WASAPI (IAudioClient3 faible latence, exclusif), réglage 7.1 et sortie par défaut (IPolicyConfig) |
 | `src/live.*` | Mode temps réel : VB-Cable → moteur → vraie sortie, restauration à la fermeture |
 | `src/live_core.*` | Anneau SPSC, rééchantillonneur sinc polyphase, régulateur de dérive d'horloge (portable, testé) |
-| `tests/test_core.cpp` | 68 vérifications (effet 8D, plancher de marge, HRTF interpolée à la fraction d'échantillon, marge qui se resserre, distance au casque, HRTF, distances, fidélité du rééchantillonneur, positions d’enceintes, identités, downmix, hauteurs, Ambisonique, ITD/ILD, dérive, limiteur, absence de clics, anneau, convolution, WAV) |
+| `tests/test_core.cpp` | 82 vérifications (effet 8D, plancher de marge, HRTF interpolée à la fraction d'échantillon, marge qui se resserre, distance au casque, HRTF, distances, fidélité du rééchantillonneur, positions d’enceintes, identités, downmix, hauteurs, Ambisonique, ITD/ILD, dérive, limiteur, absence de clics, anneau, convolution, WAV) |
 
 ## Limites connues
 

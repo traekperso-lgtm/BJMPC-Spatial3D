@@ -120,7 +120,7 @@ static ImVec2 speakerPos(ImVec2 c, float R, const Speaker& sp) {
 struct SceneEdit { bool moved = false, commit = false, srcMoved = false; };
 
 // L : disposition affichée, modifiable à la souris (glisser une enceinte = nouvel azimut et distance)
-static SceneEdit drawScene(Scene* sc, Layout& L, const float* inLv, const float* outLv, float height, float s) {
+static SceneEdit drawScene(Scene* sc, Layout& L, const float* inLv, const float* outLv, float height, float s, bool rotating) {
     SceneEdit ed;
     static int s_drag = -1, s_dragSrc = -1;
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -232,9 +232,31 @@ static SceneEdit drawScene(Scene* sc, Layout& L, const float* inLv, const float*
             const ImVec2 p = srcPos(sc->sources[k]);
             if (sceneHovered && std::fabs(mp.x - p.x) <= 11 * s && std::fabs(mp.y - p.y) <= 11 * s) hov = (int)k;
         }
+        static int selected = -1;
+        if (hov >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && hov < (int)sc->inIds.size()) {
+            selected = sc->inIds[hov];
+            ImGui::OpenPopup("HauteurCasque");
+        }
+        if (ImGui::BeginPopup("HauteurCasque")) {
+            if (rotating) ImGui::TextUnformatted("Désactivez l'effet 8D pour régler la hauteur.");
+            else for (size_t k = 0; k < sc->sources.size() && k < sc->inIds.size(); ++k) {
+                auto& v = sc->sources[k];
+                if (sc->inIds[k] != selected || v.lfe) continue;
+                ImGui::Text("%s | hauteur %.0f°", v.label.c_str(), v.el);
+                for (int angle : { -30, -15, 0, 15, 30, 45, 60, 75 }) {
+                    const std::string label = std::to_string(angle) + "°";
+                    if (ImGui::MenuItem(label.c_str(), nullptr, std::fabs(v.el - angle) < 0.5)) {
+                        v.el = angle;
+                        ed.srcMoved = ed.commit = true;
+                    }
+                }
+                break;
+            }
+            ImGui::EndPopup();
+        }
         if (hov >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hov < (int)sc->inIds.size()) {
             const auto nom = sourcesFromChannels({ sc->inIds[hov] });
-            if (!nom.empty()) { sc->sources[hov].az = nom[0].az; sc->sources[hov].dist = kDefaultSpeakerDist; ed.srcMoved = ed.commit = true; }
+            if (!nom.empty()) { sc->sources[hov].az = nom[0].az; sc->sources[hov].el = nom[0].el; sc->sources[hov].dist = kDefaultSpeakerDist; ed.srcMoved = ed.commit = true; }
             s_dragSrc = -1;
         } else if (hov >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             s_dragSrc = hov;
@@ -351,14 +373,15 @@ static SceneEdit drawScene(Scene* sc, Layout& L, const float* inLv, const float*
 static void storeVirtualPositions(Settings& st, const Scene& sc) {
     auto o = parseSpeakerOverrides(st.speakerPos);
     auto& m = o[kVirtualSpeakersKey];
-    m.clear();
     for (size_t k = 0; k < sc.sources.size() && k < sc.inIds.size(); ++k) {
         const auto& v = sc.sources[k];
         if (v.lfe) continue;
         const auto nom = sourcesFromChannels({ sc.inIds[k] });
         if (nom.empty()) continue;
-        if (std::fabs(v.az - nom[0].az) >= 0.5 || std::fabs(v.dist - kDefaultSpeakerDist) >= 0.005)
-            m[sc.inIds[k]] = SpeakerPos{ v.az, v.dist };
+        const bool changedEl = std::fabs(v.el - nom[0].el) >= 0.5;
+        if (changedEl || std::fabs(v.az - nom[0].az) >= 0.5 || std::fabs(v.dist - kDefaultSpeakerDist) >= 0.005)
+            m[sc.inIds[k]] = SpeakerPos{ v.az, v.dist, v.el, changedEl };
+        else m.erase(sc.inIds[k]);
     }
     if (m.empty()) o.erase(kVirtualSpeakersKey);
     st.speakerPos = formatSpeakerOverrides(o);
@@ -606,22 +629,24 @@ static void mainView(UiModel& m, UiActions& a, float s) {
     const float sceneH = ImGui::GetContentRegionAvail().y - 118 * s - hintH - 2 * ImGui::GetStyle().ItemSpacing.y;
     Scene* sc = m.liveRunning ? &m.liveScene : nullptr;
     Layout& L = sc ? m.liveScene.out : m.previewLayout;
-    SceneEdit ed = drawScene(sc, L, in, out, sceneH, s);
+    SceneEdit ed = drawScene(sc, L, in, out, sceneH, s, m.settings.rotation8d);
     {
         const auto ov = parseSpeakerOverrides(m.settings.speakerPos);
         const bool custom = ov.count(L.headphones ? std::string(kVirtualSpeakersKey) : L.name) > 0;
         ImGui::PushFont(font(F_SMALL));
         ImGui::TextDisabled(!L.headphones ? "Glissez une enceinte (angle et distance) pour la placer comme chez vous."
-                            : sc ? "Glissez un haut-parleur virtuel (angle et distance) pour placer le son autour de vous."
+                            : sc ? "Glisser : angle et distance. Clic droit : hauteur."
                                  : "Activez le son 3D pour placer les haut-parleurs virtuels autour de vous.");
         if (custom) {
             ImGui::SameLine();
             if (ImGui::SmallButton("Positions d'origine")) {
                 if (L.headphones) {
                     if (sc) {
+                        auto reset = ov; reset.erase(kVirtualSpeakersKey);
+                        m.settings.speakerPos = formatSpeakerOverrides(reset);
                         for (size_t k = 0; k < sc->sources.size() && k < sc->inIds.size(); ++k) {
                             const auto nom = sourcesFromChannels({ sc->inIds[k] });
-                            if (!nom.empty() && !sc->sources[k].lfe) { sc->sources[k].az = nom[0].az; sc->sources[k].dist = kDefaultSpeakerDist; }
+                            if (!nom.empty() && !sc->sources[k].lfe) { sc->sources[k].az = nom[0].az; sc->sources[k].el = nom[0].el; sc->sources[k].dist = kDefaultSpeakerDist; }
                         }
                         ed.srcMoved = ed.commit = true;
                     } else {
