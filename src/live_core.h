@@ -15,7 +15,7 @@ namespace s3d {
 class SpscRing {
 public:
     void init(size_t capacityFloats);
-    size_t push(const float* x, size_t n);    // renvoie le nombre écrit (le surplus est perdu si plein)
+    size_t push(const float* x, size_t n, size_t channels = 1);  // écrit uniquement des trames entières, résultat en échantillons
     size_t pop(float* dst, size_t max);       // renvoie le nombre lu
     size_t available() const;
 private:
@@ -44,6 +44,8 @@ public:
 private:
     int ch_ = 2;
     std::vector<float> buf_;
+    size_t start_ = 0; // préfixe consommé, en échantillons
+    void append(const float* x, size_t count);
     double pos_ = 1.0;
     static constexpr int kPhases = 256;
     std::vector<float> tab_;                  // (kPhases + 1) x 2*kHalf coefficients

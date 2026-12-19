@@ -263,6 +263,16 @@ static void testLiveStage() {
 
 // Anneau capture -> rendu : sans verrou, ordre et contenu préservés entre deux fils
 static void testSpscRing() {
+    for (size_t ch : {6, 12}) {
+        SpscRing ring; ring.init(2 * ch);
+        std::vector<float> data(3 * ch), out(2 * ch);
+        for (size_t i = 0; i < data.size(); ++i) data[i] = float(i);
+        CHECK(ring.push(data.data(), data.size(), ch) == 2 * ch, "Saturation sans trame partielle");
+        CHECK(ring.pop(out.data(), ch) == ch, "Lecture d'une trame");
+        CHECK(ring.push(data.data() + 2 * ch, ch, ch) == ch, "Retour en début de tampon");
+        CHECK(ring.pop(out.data(), out.size()) == out.size() && ring.available() == 0 &&
+              std::equal(out.begin(), out.end(), data.begin() + ch), "Ordre des canaux après saturation");
+    }
     SpscRing r; r.init(4096);
     const size_t total = 2000000;
     std::atomic<bool> okOrder{ true };
