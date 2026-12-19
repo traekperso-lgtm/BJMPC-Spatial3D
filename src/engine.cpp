@@ -317,7 +317,7 @@ bool LiveEngine::start(const Settings& s, std::string& err) {
         const int ch = d.capCh;
         cap.run([&](const float* x, size_t n, bool, bool discontinuity) {
             if (discontinuity) ++d.capGlitches;
-            if (d.ring.push(x, n * ch) < n * ch) ++d.ringOverflow;
+            if (d.ring.push(x, n * ch, ch) < n * ch) ++d.ringOverflow;
             d.capturedFrames += (long long)n;
             d.lastDataMs = d.nowMs();
         }, d.capStop, runErr);
@@ -482,7 +482,7 @@ LiveEngine::Status LiveEngine::status() const {
     st.idle = d.idle;
     st.marginMs = d.marginMs; st.lowMs = d.lowMs; st.driftPpm = d.driftPpm;
     st.underruns = d.underruns;
-    st.drops = d.drops;
+    st.drops = d.drops.load() + d.ringOverflow.load(); // inclut les pertes à la capture
     st.captureGlitches = d.capGlitches;
     std::lock_guard<std::mutex> lk(d.m);
     st.outputMode = d.outputMode;

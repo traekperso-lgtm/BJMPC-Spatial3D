@@ -13,9 +13,11 @@ void SpscRing::init(size_t capacity) {
 
 size_t SpscRing::available() const { return head_.load(std::memory_order_acquire) - tail_.load(std::memory_order_acquire); }
 
-size_t SpscRing::push(const float* x, size_t n) {
+size_t SpscRing::push(const float* x, size_t n, size_t channels) {
+    if (!channels) return 0;
     const size_t h = head_.load(std::memory_order_relaxed), t = tail_.load(std::memory_order_acquire);
     n = std::min(n, buf_.size() - (h - t));
+    n -= n % channels;
     for (size_t i = 0; i < n; ++i) buf_[(h + i) & mask_] = x[i];
     head_.store(h + n, std::memory_order_release);
     return n;
@@ -69,15 +71,26 @@ void AdaptiveResampler::init(int channels, size_t capacityFrames) {
 }
 
 void AdaptiveResampler::reset() {
+    start_ = 0;
     buf_.assign((size_t)(kHalf - 1) * ch_, 0.f);   // historique nul pour le filtre
     pos_ = kHalf - 1;
 }
 
-void AdaptiveResampler::push(const std::vector<float>& x) { buf_.insert(buf_.end(), x.begin(), x.end()); }
-void AdaptiveResampler::push(const float* x, size_t frames) { buf_.insert(buf_.end(), x, x + frames * ch_); }
+void AdaptiveResampler::append(const float* x, size_t count) {
+    if (!count) return;
+    // Réutiliser la réserve avant de déplacer les échantillons encore utiles.
+    if (start_ && count > buf_.capacity() - buf_.size()) {
+        buf_.erase(buf_.begin(), buf_.begin() + start_);
+        start_ = 0;
+    }
+    buf_.insert(buf_.end(), x, x + count);
+}
+
+void AdaptiveResampler::push(const std::vector<float>& x) { append(x.data(), x.size()); }
+void AdaptiveResampler::push(const float* x, size_t frames) { append(x, frames * ch_); }
 
 double AdaptiveResampler::available() const {
-    const double frames = (double)(buf_.size() / ch_);
+    const double frames = (double)((buf_.size() - start_) / ch_);
     return std::max(0.0, frames - kHalf - pos_);
 }
 
@@ -113,21 +126,21 @@ static size_t pullKernel(const float* buf, size_t nIn, double& pos, const float*
 }
 
 size_t AdaptiveResampler::pull(float* out, size_t frames, double ratio) {
-    const size_t nIn = buf_.size() / ch_;
+    const size_t nIn = (buf_.size() - start_) / ch_;
     size_t n;
     switch (ch_) {
-    case 2: n = pullKernel<2>(buf_.data(), nIn, pos_, tab_.data(), ch_, out, frames, ratio, kHalf, kPhases); break;
-    case 6: n = pullKernel<6>(buf_.data(), nIn, pos_, tab_.data(), ch_, out, frames, ratio, kHalf, kPhases); break;
-    case 8: n = pullKernel<8>(buf_.data(), nIn, pos_, tab_.data(), ch_, out, frames, ratio, kHalf, kPhases); break;
+    case 2: n = pullKernel<2>(buf_.data() + start_, nIn, pos_, tab_.data(), ch_, out, frames, ratio, kHalf, kPhases); break;
+    case 6: n = pullKernel<6>(buf_.data() + start_, nIn, pos_, tab_.data(), ch_, out, frames, ratio, kHalf, kPhases); break;
+    case 8: n = pullKernel<8>(buf_.data() + start_, nIn, pos_, tab_.data(), ch_, out, frames, ratio, kHalf, kPhases); break;
     default:
-        if (ch_ <= 32) { n = pullKernel<0>(buf_.data(), nIn, pos_, tab_.data(), ch_, out, frames, ratio, kHalf, kPhases); break; }
+        if (ch_ <= 32) { n = pullKernel<0>(buf_.data() + start_, nIn, pos_, tab_.data(), ch_, out, frames, ratio, kHalf, kPhases); break; }
         n = 0;
     }
-    // Compactage : on garde l'historique nécessaire au filtre
+    // Lecture logique : on garde l'historique nécessaire au filtre
     const size_t ip = (size_t)pos_;
     const size_t keepFrom = ip >= (size_t)(kHalf - 1) ? ip - (kHalf - 1) : 0;
     if (keepFrom > 0) {
-        buf_.erase(buf_.begin(), buf_.begin() + std::min(buf_.size(), keepFrom * ch_));
+        start_ += std::min(nIn, keepFrom) * ch_;
         pos_ -= (double)keepFrom;
     }
     return n;
@@ -137,10 +150,10 @@ void AdaptiveResampler::dropOldest(double keep) {
     const double avail = available();
     if (avail <= keep) return;
     const size_t drop = (size_t)(avail - keep);
-    const size_t nIn = buf_.size() / ch_;
+    const size_t nIn = (buf_.size() - start_) / ch_;
     const size_t from = std::min(nIn, drop);
-    buf_.erase(buf_.begin(), buf_.begin() + from * ch_);
-    if (buf_.size() < (size_t)(kHalf - 1) * ch_) reset();
+    start_ += from * ch_;
+    if (buf_.size() - start_ < (size_t)(kHalf - 1) * ch_) reset();
 }
 
 void DriftController::init(double inRate, double outRate, double marginMs, double maxMarginMs) {
