@@ -99,6 +99,7 @@ void applyVirtualSpeakerOverrides(std::vector<VirtualSource>& src, const std::ve
         if (f == it->second.end() || src[k].lfe) continue;
         src[k].az = f->second.az;
         src[k].dist = f->second.dist;
+        if (f->second.hasEl) src[k].el = f->second.el;
     }
 }
 
