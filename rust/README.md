@@ -37,6 +37,7 @@ cargo build --release -p spatial3d-cli
 ```
 
 `--live` ouvre ALSA (`hw:` de préférence, float 32, `soft_resample=0`, latence demandée 2 ms).
+`libasound` est chargé à l’exécution, pour que le workspace se compile sans la bibliothèque.
 Une VM sans `/dev/snd` ne peut pas prouver la latence périphérique ni l’écoute.
 
 ## Latence
