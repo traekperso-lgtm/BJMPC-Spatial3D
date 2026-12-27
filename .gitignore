@@ -1,3 +1,5 @@
 build/
 deps/
 *.wav
+rust/target/
+rust/**/*.rs.bk
