@@ -599,11 +599,14 @@ static void mainView(UiModel& m, UiActions& a, float s) {
             else snprintf(b, sizeof b, "%d  (sortie %d · %s %d)", bad, m.underruns,
                           m.settings.directStereo ? "capture" : "VB-Cable", m.captureGlitches);
             row("Coupures", b, bad > 3 ? &kAmber : bad == 0 ? &kGreen : nullptr);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Sortie : le tampon de Spatial3D s'est vidé (fondu sans clic, la marge grandit seule).\n"
-                                  m.settings.directStereo
-                                      ? "Capture : son perdu avant Spatial3D."
-                                      : "VB-Cable : son perdu avant Spatial3D (VB-Cable ou capture en retard).");
+            if (ImGui::IsItemHovered()) {
+                if (m.settings.directStereo)
+                    ImGui::SetTooltip("Sortie : le tampon de Spatial3D s'est vidé (fondu sans clic, la marge grandit seule).\n"
+                                      "Capture : son perdu avant Spatial3D.");
+                else
+                    ImGui::SetTooltip("Sortie : le tampon de Spatial3D s'est vidé (fondu sans clic, la marge grandit seule).\n"
+                                      "VB-Cable : son perdu avant Spatial3D (VB-Cable ou capture en retard).");
+            }
             row("WASAPI", m.liveOutputMode.rfind("exclusif", 0) == 0 ? "exclusif" : m.liveOutputMode.find("IAudioClient3") != std::string::npos ? "partagé faible latence" : "partagé");
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Capture : %s\nSortie : %s", m.liveCaptureMode.c_str(), m.liveOutputMode.c_str());
@@ -614,7 +617,9 @@ static void mainView(UiModel& m, UiActions& a, float s) {
     if (m.liveRunning && m.underruns + m.captureGlitches > 1) {
         ImGui::PushFont(font(F_SMALL));
         ImGui::PushStyleColor(ImGuiCol_Text, kDim);
-        if (m.captureGlitches > m.underruns)
+        if (m.captureGlitches > m.underruns && m.settings.directStereo)
+            ImGui::TextWrapped("Coupures surtout à la capture des autres applications. Redémarrez le son 3D.");
+        else if (m.captureGlitches > m.underruns)
             ImGui::TextWrapped("Coupures surtout côté VB-Cable : ouvrez « VB-Audio Virtual Cable Control Panel » et "
                                "augmentez sa latence (Max Latency), puis redémarrez le son 3D.");
         else if (m.settings.lowLatency)
