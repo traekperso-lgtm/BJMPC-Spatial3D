@@ -263,8 +263,8 @@ Sous Linux (développement du moteur, rendu `--wav` uniquement) :
 `cmake -S . -B build && cmake --build build && ./build/s3d_tests`
 
 Cœur Rust (spatialisation 3D temps réel, portable) : voir [`rust/README.md`](rust/README.md).
-`cd rust && cargo test --workspace --release`. L’application Windows ci-dessus n’est pas encore
-branchée sur ce crate.
+`cd rust && cargo test --workspace --release`. L’application Windows appelle ce crate pour le
+rendu normal (casque KEMAR et enceintes VBAP). SOFA, effet 8D et étalement restent en C++.
 
 ## Architecture
 
