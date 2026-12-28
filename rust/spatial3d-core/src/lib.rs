@@ -8,6 +8,7 @@
 
 pub mod ambisonics;
 pub mod engine;
+pub mod ffi;
 pub mod hrtf;
 pub mod layout;
 pub mod math;

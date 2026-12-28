@@ -1,7 +1,8 @@
 # Spatial3D — cœur Rust
 
-Réécriture du **cœur temps réel** de spatialisation. L’application Windows C++ (ImGui, WASAPI,
-VB-Cable, installateur) reste en place : elle n’est pas recâblée sur ce crate dans cette PR.
+Réécriture du **cœur temps réel** de spatialisation. L’application Windows (`Spatial3D.exe`)
+et `spatial3d-cli` appellent ce crate pour le rendu normal. Un fichier SOFA, l’effet 8D et
+l’étalement restent sur le moteur C++, qui les possède déjà.
 
 ## Ce que fait le moteur
 

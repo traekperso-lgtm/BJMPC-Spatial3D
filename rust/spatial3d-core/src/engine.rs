@@ -83,6 +83,7 @@ pub struct Engine {
     pan_out: Vec<f32>,
     ambi: Option<AmbisonicState>,
     lim_env: f32,
+    limit_on: bool,
 }
 
 struct AmbisonicState {
@@ -143,6 +144,7 @@ impl Engine {
             pan_out: vec![0.0; 32],
             ambi: None,
             lim_env: 1.0,
+            limit_on: true,
         };
         if cfg.ambisonics {
             eng.enable_ambisonics()?;
@@ -240,6 +242,14 @@ impl Engine {
         self.refresh_gains();
     }
 
+    /// Le limiteur interne reste actif pour la CLI. L’application Windows a déjà le sien.
+    pub fn set_limiter(&mut self, on: bool) {
+        self.limit_on = on;
+        if !on {
+            self.lim_env = 1.0;
+        }
+    }
+
     pub fn set_poses(&mut self, poses: &[ObjectPose]) {
         let mut p = self.params.load();
         p.object_count = poses.len().min(MAX_OBJECTS) as u32;
@@ -303,7 +313,9 @@ impl Engine {
                 *s *= g;
             }
         }
-        self.limit(output, frames, out_ch);
+        if self.limit_on {
+            self.limit(output, frames, out_ch);
+        }
     }
 
     fn process_binaural(&mut self, input: &[f32], output: &mut [f32], frames: usize) {
