@@ -45,6 +45,7 @@ public:
 private:
     struct Impl;
     Impl* d_;
+    void hushOnce();
 };
 
 // Rétablit les volumes notés dans le journal, puis l'efface. Sans journal, ne fait rien.

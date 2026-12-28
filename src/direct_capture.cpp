@@ -406,15 +406,15 @@ SessionHush::SessionHush() : d_(new Impl) {}
 SessionHush::~SessionHush() { stop(); delete d_; }
 float SessionHush::captureGain() const { return d_->gain.load(); }
 
-static void hushOnce(SessionHush& self) {
-    SessionHush::Impl& d = *self.d_;
-    const DWORD self = GetCurrentProcessId();
+void SessionHush::hushOnce() {
+    Impl& d = *d_;
+    const DWORD selfPid = GetCurrentProcessId();
     std::vector<SavedSession> snapshot;
     forEachRenderSession([&](IAudioSessionControl2Local* ctl) {
         std::wstring instance;
         DWORD pid = 0;
         if (!sessionIdentity(ctl, instance, pid)) return;
-        if (pid == self) return;
+        if (pid == selfPid) return;
         ComPtr<ISimpleAudioVolumeLocal> vol;
         if (FAILED(ctl->QueryInterface(kIID_ISimpleAudioVolume, (void**)&vol)) || !vol) return;
         float cur = 1.f;
@@ -461,11 +461,11 @@ bool SessionHush::start(const std::wstring& journal, std::string& err) {
     d_->saved.clear();
     ComInit com;
     if (!com.ok) { err = "COM indisponible pour baisser le son direct"; return false; }
-    hushOnce(*this);
+    hushOnce();
     d_->watcher = std::thread([this] {
         ComInit com;
         while (!d_->stop.load()) {
-            hushOnce(*this);
+            hushOnce();
             for (int i = 0; i < 5 && !d_->stop.load(); ++i) Sleep(50);
         }
     });
