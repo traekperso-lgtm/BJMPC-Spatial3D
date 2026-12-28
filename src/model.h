@@ -8,18 +8,18 @@
 namespace s3d {
 
 struct Settings {
-    std::wstring outputId;            // vraie sortie ; vide = mémorisée / par défaut (hors VB-Cable)
+    std::wstring outputId;            // vraie sortie ; vide = mémorisée / par défaut
     std::string layout = "auto";      // auto, casque, 2.0, 5.1, 7.1, 7.1.4...
     double spreadDeg = 0;
     double room = -1;                 // -1 = auto (15 % au casque, 0 sur enceintes)
     double gainDb = 0;
     std::string sofaPath;
     int marginMs = 12;
-    bool keepDefault = false;         // temps réel : ne pas basculer Windows sur VB-Cable
+    bool keepDefault = true;          // le temps réel ne bascule plus la sortie Windows
     bool exclusive = false;           // temps réel : sortie WASAPI en mode exclusif
     bool lowLatency = true;           // période WASAPI minimale (IAudioClient3 en partagé)
     std::string speakerPos;           // positions réelles des enceintes (voir parseSpeakerOverrides)
-    bool followCableVolume = true;    // appliquer le volume / la sourdine Windows de CABLE Input
+    bool followCableVolume = true;    // suivre le volume / la sourdine de la vraie sortie
     bool rotation8d = false;          // casque : effet 8D (la scène tourne, un tour en 10 s)
     // préférences de l'interface
     bool liveOnLaunch = false;

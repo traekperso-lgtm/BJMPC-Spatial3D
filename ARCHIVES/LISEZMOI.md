@@ -7,4 +7,5 @@ Elle conserve l’ancien moteur C++ en double : VBAP, convolution HRTF, HRTF int
 C++, étalement MDAP, fichier SOFA, et le rendu binaural de repli.
 
 La version active ne garde qu’un moteur de spatialisation, le crate Rust.
-L’hôte Windows (interface, WASAPI, VB-Cable) reste en C++.
+L’hôte Windows (interface) reste en C++ et appelle la chaîne WASAPI en Rust.
+Le temps réel de la version active capture les autres applications, sans câble virtuel.

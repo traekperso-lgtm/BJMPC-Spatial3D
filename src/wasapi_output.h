@@ -20,8 +20,7 @@ struct Endpoint {
     int formFactor = -1;         // 1 = haut-parleurs, 3 = casque, 5 = micro-casque, 9 = HDMI…
     bool headphones = false;
     bool isVbCable() const;      // tout câble VB-Audio (jamais une « vraie » sortie)
-    // le VB-Cable classique, celui qu'utilise Spatial3D : « CABLE Input / CABLE Output
-    // (VB-Audio Virtual Cable) », à préférer aux autres câbles VB-Audio (16 canaux, A+B…)
+    // conservé pour reconnaître un ancien câble virtuel encore présent dans la liste
     bool isClassicVbCable() const;
     std::string formFactorName() const;
 };
@@ -56,7 +55,7 @@ public:
     int rate() const;
     uint32_t mask() const;
     // Boucle bloquante (à lancer dans un fil) ; `sink` reçoit des trames float entrelacées
-    // discontinuity = Windows signale une perte de données en amont (VB-Cable en retard)
+    // discontinuity = Windows signale une perte de données en amont
     using SinkFn = std::function<void(const float* data, size_t frames, bool silent, bool discontinuity)>;
     bool run(const SinkFn& sink, std::atomic<bool>& stop, std::string& err);
 private:
@@ -64,12 +63,8 @@ private:
     Impl* d_;
 };
 
-// Volume et sourdine synchronisés entre CABLE Input (le périphérique par défaut, que touchent le
-// curseur de la barre des tâches et les touches du clavier) et la sortie réelle (l'appareil maître).
-// VB-Cable ignore volume et sourdine ; on les recopie donc sur la vraie carte, dans les deux sens :
-// même position de curseur, même sourdine, et c'est la carte (ou le mélangeur de Windows) qui
-// applique le volume, exactement comme sans Spatial3D. Seul cas où Spatial3D l'applique lui-même :
-// sortie exclusive sur une carte sans volume matériel (Windows ne l'appliquerait pas).
+// Volume et sourdine de la vraie sortie. En partagé, Windows applique déjà ce volume.
+// Spatial3D ne l'applique lui-même qu'en sortie exclusive sur une carte sans volume matériel.
 // Suivi par notifications dans un fil dédié : aucun appel COM dans le fil audio, qui lit gain().
 class EndpointVolumeWatch {
 public:

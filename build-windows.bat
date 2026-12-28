@@ -3,10 +3,8 @@ rem ============================================================================
 rem  Spatial3D - installation automatique (double-clic)
 rem  1. Installe CMake et les outils de compilation C++ Microsoft si absents (winget)
 rem  2. Compile et teste Spatial3D
-rem  3. Propose VB-Cable (carte son virtuelle) pour le mode temps reel
-rem  4. Installe dans %LOCALAPPDATA%\Spatial3D + raccourcis (Bureau, menu Demarrer)
+rem  3. Installe dans %LOCALAPPDATA%\Spatial3D + raccourcis (Bureau, menu Demarrer)
 rem     Spatial3D.exe = interface graphique ; spatial3d-cli.exe = ligne de commande
-rem  Options passees a CMake : build-windows.bat -DS3D_WITH_MYSOFA=ON ...
 rem ============================================================================
 setlocal EnableExtensions EnableDelayedExpansion
 title Spatial3D - installation
@@ -33,7 +31,7 @@ if errorlevel 1 (
 rem ---------- 1. CMake ----------
 call :findcmake
 if not defined CMAKE (
-  echo [1/5] Installation de CMake...
+  echo [1/4] Installation de CMake...
   winget install -e --id Kitware.CMake --source winget --silent --accept-package-agreements --accept-source-agreements
   call :findcmake
 )
@@ -41,12 +39,12 @@ if not defined CMAKE (
   echo  CMake n'a pas pu etre installe.
   goto :err
 )
-echo [1/5] CMake : OK
+echo [1/4] CMake : OK
 
 rem ---------- 2. Outils de compilation C++ ----------
 call :findvs
 if not defined VSPATH (
-  echo [2/5] Installation des outils de compilation C++ Microsoft
+  echo [2/4] Installation des outils de compilation C++ Microsoft
   echo       environ 3 Go, de 5 a 20 minutes - acceptez la demande d'autorisation Windows
   winget install -e --id Microsoft.VisualStudio.2022.BuildTools --source winget --accept-package-agreements --accept-source-agreements --override "--quiet --wait --norestart --nocache --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
   call :findvs
@@ -57,33 +55,20 @@ if not defined VSPATH (
   echo  redemarrez puis relancez ce fichier.
   goto :err
 )
-echo [2/5] Outils C++ : OK  (!VSPATH!)
+echo [2/4] Outils C++ : OK  (!VSPATH!)
 
 rem ---------- 3. Compilation + tests ----------
-echo [3/5] Compilation...
+echo [3/4] Compilation...
 "%CMAKE%" -S . -B build -A x64 %*
 if errorlevel 1 goto :err
 "%CMAKE%" --build build --config Release
 if errorlevel 1 goto :err
 "%CTEST%" --test-dir build -C Release --output-on-failure
 if errorlevel 1 goto :err
-echo [3/5] Compilation et tests : OK
+echo [3/4] Compilation et tests : OK
 
-rem ---------- 4. VB-Cable (mode temps reel) ----------
-set "REBOOT="
-call :hasvbcable
-if defined VBCABLE (
-  echo [4/5] VB-Cable : deja installe
-) else (
-  echo.
-  echo  Le mode TEMPS REEL spatialise tout le son de Windows (jeux, films, navigateur^).
-  echo  Il a besoin de VB-Cable, une carte son virtuelle gratuite de VB-Audio ^(donationware^).
-  choice /c ON /m " Installer VB-Cable maintenant"
-  if not errorlevel 2 call :installvbcable
-)
-
-rem ---------- 5. Installation + raccourcis ----------
-echo [5/5] Installation dans %INSTALL%
+rem ---------- 4. Installation + raccourcis ----------
+echo [4/4] Installation dans %INSTALL%
 if not exist "%INSTALL%" mkdir "%INSTALL%"
 rem Une version precedente tourne ? On la ferme (la sortie audio est remise juste apres)
 set "WASRUNNING="
@@ -109,13 +94,8 @@ echo  ==============================================
 echo   Installation terminee
 echo  ==============================================
 echo   Lancez "Spatial3D" depuis le Bureau ou le menu Demarrer.
-if defined REBOOT (
-  echo.
-  echo   *** REDEMARREZ l'ordinateur avant d'utiliser le mode temps reel ***
-) else (
-  choice /c ON /m " Lancer Spatial3D maintenant"
-  if not errorlevel 2 start "" "%INSTALL%\Spatial3D.exe"
-)
+choice /c ON /m " Lancer Spatial3D maintenant"
+if not errorlevel 2 start "" "%INSTALL%\Spatial3D.exe"
 echo.
 pause
 exit /b 0
@@ -145,42 +125,6 @@ powershell -NoProfile -Command "Start-Process -Verb RunAs -Wait -FilePath '%VSSE
 call :findvs
 exit /b 0
 
-
-:hasvbcable
-set "VBCABLE="
-powershell -NoProfile -Command "if (Get-CimInstance Win32_SoundDevice | Where-Object { $_.Name -eq 'VB-Audio Virtual Cable' }) { exit 0 } else { exit 1 }"
-if not errorlevel 1 set "VBCABLE=1"
-exit /b 0
-
-:installvbcable
-echo       Telechargement de VB-Cable...
-set "VBDIR=%TEMP%\Spatial3D-vbcable"
-if exist "%VBDIR%" rmdir /s /q "%VBDIR%"
-mkdir "%VBDIR%"
-rem VB-Cable classique : Pack46 (pilote 3.5.2 du 31/10/2026) ; Pack45 en secours
-curl -fL -o "%VBDIR%\vbcable.zip" https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip
-if errorlevel 1 curl -fL -o "%VBDIR%\vbcable.zip" https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip
-if errorlevel 1 (
-  echo       Telechargement impossible : installez-le depuis https://vb-audio.com/Cable/
-  exit /b 0
-)
-tar -xf "%VBDIR%\vbcable.zip" -C "%VBDIR%"
-set "VBSETUP=%VBDIR%\VBCABLE_Setup_x64.exe"
-if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" for %%E in ("%VBDIR%\*arm64*.exe") do set "VBSETUP=%%~fE"
-if not exist "%VBSETUP%" (
-  echo       Programme d'installation VB-Cable introuvable dans l'archive.
-  exit /b 0
-)
-echo       Acceptez l'autorisation administrateur PUIS l'installation du pilote VB-Audio.
-powershell -NoProfile -Command "Start-Process -Verb RunAs -Wait -FilePath '%VBSETUP%' -ArgumentList '-i','-h'"
-call :hasvbcable
-if defined VBCABLE (
-  echo [4/5] VB-Cable : installe
-) else (
-  echo [4/5] VB-Cable : installe - visible apres redemarrage
-)
-set "REBOOT=1"
-exit /b 0
 
 :err
 echo.

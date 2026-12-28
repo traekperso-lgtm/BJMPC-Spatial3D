@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "direct_capture.h"
 #include "dsp.h"
 #include <cstring>
 #include "live_core.h"
@@ -8,7 +9,6 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <shellapi.h>
 
 #include <algorithm>
 #include <cctype>
@@ -72,7 +72,7 @@ Settings loadSettings() {
     s.room = num("piece", -1);
     s.gainDb = num("volume", 0);
     s.marginMs = std::max(12, (int)num("marge", 12));   // anciennes versions : 6 ms, trop juste
-    s.keepDefault = flag("garder_sortie", false);
+    s.keepDefault = true;   // la sortie Windows n'est plus basculée
     s.exclusive = flag("exclusif", false);
     s.lowLatency = flag("faible_latence", true);
     s.followCableVolume = flag("suivre_volume_windows", true);
@@ -93,7 +93,7 @@ void saveSettings(const Settings& s) {
       << "piece=" << s.room << "\n"
       << "volume=" << s.gainDb << "\n"
       << "marge=" << s.marginMs << "\n"
-      << "garder_sortie=" << (s.keepDefault ? 1 : 0) << "\n"
+      << "garder_sortie=1\n"
       << "exclusif=" << (s.exclusive ? 1 : 0) << "\n"
       << "faible_latence=" << (s.lowLatency ? 1 : 0) << "\n"
       << "suivre_volume_windows=" << (s.followCableVolume ? 1 : 0) << "\n"
@@ -163,49 +163,13 @@ bool resolveOutput(const Settings& s, Endpoint& out, std::string& err) {
     return false;
 }
 
-static bool findCable(Endpoint& in, Endpoint& out, std::string& err) {
-    std::vector<Endpoint> r, c;
-    if (!listEndpoints(false, r, err) || !listEndpoints(true, c, err)) return false;
-    // Le VB-Cable classique d'abord (paire CABLE Input / CABLE Output du même pilote) : si un autre
-    // câble VB-Audio est installé (16 canaux, A+B…), ne pas prendre sa moitié par erreur
-    bool a = false, b = false;
-    for (auto& e : r) if (e.isClassicVbCable()) { in = e; a = true; break; }
-    for (auto& e : c) if (e.isClassicVbCable()) { out = e; b = true; break; }
-    if (!a || !b) {
-        a = b = false;
-        for (auto& e : r) if (e.isVbCable()) { in = e; a = true; break; }
-        for (auto& e : c) if (e.isVbCable()) { out = e; b = true; break; }
-    }
-    if (!a || !b) {
-        err = "VB-Cable n'est pas installe (ou l'ordinateur n'a pas ete redemarre depuis son installation).";
-        return false;
-    }
-    return true;
-}
-
-int configureCable() {
-    std::string err;
-    Endpoint cin, cout_;
-    if (!findCable(cin, cout_, err)) { fprintf(stderr, "Erreur : %s\n", err.c_str()); return 1; }
-    const int rate = cin.mixRate ? cin.mixRate : 48000;
-    bool ok = setEndpoint71(cin.id, false, rate, err);
-    if (ok) ok = setEndpoint71(cout_.id, true, rate, err);
-    if (!ok) { fprintf(stderr, "Erreur : %s\n", err.c_str()); return err.find("0x80070005") != std::string::npos ? 5 : 1; }
-    printf("VB-Cable regle en 7.1 (%d Hz)\n", rate);
-    return 0;
-}
-
-bool runElevated(const std::wstring& args) {
-    wchar_t exe[MAX_PATH] = {};
-    GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    SHELLEXECUTEINFOW si{}; si.cbSize = sizeof si;
-    si.fMask = SEE_MASK_NOCLOSEPROCESS; si.lpVerb = L"runas"; si.lpFile = exe;
-    si.lpParameters = args.c_str(); si.nShow = SW_HIDE;
-    if (!ShellExecuteExW(&si) || !si.hProcess) return false;
-    WaitForSingleObject(si.hProcess, 60000);
-    DWORD code = 1; GetExitCodeProcess(si.hProcess, &code);
-    CloseHandle(si.hProcess);
-    return code == 0;
+// Si une ancienne version a laissé un câble virtuel comme sortie par défaut, on remet la vraie carte.
+// Spatial3D ne change plus la sortie Windows pour le temps réel.
+static void releaseLeftoverVirtualDefault(const Endpoint& realOut) {
+    Endpoint cur;
+    std::string ignore;
+    if (!getEndpoint(L"", false, cur, ignore) || !cur.isVbCable()) return;
+    if (!realOut.id.empty()) setDefaultEndpoint(realOut.id, ignore);
 }
 
 static Scene makeScene(const std::vector<VirtualSource>& src, int inCh, const Layout& out, const RenderOptions& opt) {
@@ -231,7 +195,7 @@ static RenderOptions optionsFor(const Settings& s, const Layout& out) {
 struct LiveEngine::Impl {
     using Clock = std::chrono::steady_clock;
     Settings set;
-    Endpoint cableIn, cableOut, outEp;
+    Endpoint outEp;
     std::unique_ptr<Renderer> renderer;
     Scene scene;
     // déplacement des enceintes en direct : l'interface dépose, le fil audio échange et rend l'ancien
@@ -245,8 +209,10 @@ struct LiveEngine::Impl {
     static constexpr size_t kHist = 2048;
     std::vector<float> hist, primeIn, primeOut;
     size_t histW = 0;
-    EndpointVolumeWatch vol;                // volume / sourdine Windows de CABLE Input
+    EndpointVolumeWatch vol;                // volume / sourdine de la vraie sortie
     bool followVol = false;
+    SessionHush hush;                       // baisse le son direct des autres applications
+    std::vector<float> capScratch;          // compensation du gain de session, fil de capture seulement
     ~Impl() { delete pending.exchange(nullptr); delete retired.exchange(nullptr); }
     SpscRing ring;                         // capture -> rendu, sans verrou
     std::promise<void> go;                 // la capture démarre une fois le moteur prêt
@@ -261,7 +227,6 @@ struct LiveEngine::Impl {
     double capPeriodMs = 10, procMs = 0;
     std::atomic<double> outBufMs{ 0 };
     std::atomic<double> lowMs{ 0 }, marginMs{ 0 }, driftPpm{ 0 };
-    bool switched = false;
     int capCh = 0, capRate = 48000; uint32_t capMask = 0;
     Clock::time_point t0 = Clock::now();
     mutable std::mutex m;
@@ -284,27 +249,26 @@ bool LiveEngine::start(const Settings& s, std::string& err) {
     d.set = s;
     meters.reset();
 
-    if (!findCable(d.cableIn, d.cableOut, err)) return false;
     if (!resolveOutput(s, d.outEp, err)) return false;
     saveOutput(d.outEp.id);
-
-    // VB-Cable en 7.1 (sinon pas d'information de position)
-    if (d.cableOut.mixChannels < 8) {
-        if (configureCable() == 5) runElevated(L"--configurer-cable");
-        std::string e2; getEndpoint(d.cableOut.id, true, d.cableOut, e2);
-        if (d.cableOut.mixChannels < 8)
-            d.warning = "VB-Cable reste en " + std::to_string(d.cableOut.mixChannels) +
-                        " canaux : reglez CABLE Input en 7.1 (Panneau de configuration > Son > Configurer).";
+    restoreHushedSessions(appDataDir() + L"\\sessions-sans-cable.txt");
+    releaseLeftoverVirtualDefault(d.outEp);
+    if (!processLoopbackAvailable()) {
+        err = "Le son 3D en direct demande Windows 10 version 2004 ou plus recent.";
+        return false;
     }
+    d.warning = "Capture stereo : Windows a deja melange chaque application. "
+                "Les positions 5.1 et 7.1 d'un jeu ou d'un film ne sont plus separees.";
 
     // Capture : ouverte DANS son fil (objets COM créés et utilisés au même endroit)
     std::promise<std::string> opened;
     auto openedF = opened.get_future();
-    d.capThread = std::thread([this, &opened] {
+    const int wantRate = d.outEp.mixRate > 0 ? d.outEp.mixRate : 48000;
+    d.capThread = std::thread([this, &opened, wantRate] {
         auto& d = *d_;
-        WasapiCapture cap;
+        ProcessLoopbackCapture cap;
         std::string e;
-        if (!cap.open(d.cableOut.id, 20, e, d.set.lowLatency)) { opened.set_value(e); return; }
+        if (!cap.open(wantRate, e)) { opened.set_value(e); return; }
         d.capCh = cap.channels(); d.capRate = cap.rate(); d.capMask = cap.mask();
         d.capPeriodMs = cap.periodMs();
         { char b[96]; snprintf(b, sizeof b, "%s, période %.1f ms", cap.modeInfo().c_str(), d.capPeriodMs); d.captureMode = b; }
@@ -317,7 +281,14 @@ bool LiveEngine::start(const Settings& s, std::string& err) {
         const int ch = d.capCh;
         cap.run([&](const float* x, size_t n, bool, bool discontinuity) {
             if (discontinuity) ++d.capGlitches;
-            if (d.ring.push(x, n * ch, ch) < n * ch) ++d.ringOverflow;
+            const float g = d.hush.captureGain();
+            const float* src = x;
+            if (g != 1.f) {
+                if (d.capScratch.size() < n * (size_t)ch) d.capScratch.resize(n * (size_t)ch);
+                for (size_t i = 0; i < n * (size_t)ch; ++i) d.capScratch[i] = x[i] * g;
+                src = d.capScratch.data();
+            }
+            if (d.ring.push(src, n * ch, ch) < n * ch) ++d.ringOverflow;
             d.capturedFrames += (long long)n;
             d.lastDataMs = d.nowMs();
         }, d.capStop, runErr);
@@ -326,12 +297,12 @@ bool LiveEngine::start(const Settings& s, std::string& err) {
     err = openedF.get();
     if (!err.empty()) { d.capThread.join(); return false; }
 
-    // Disposition d'entrée d'après le format de VB-Cable
+    // Entrée stéréo : Windows a déjà mélangé chaque application avant la capture.
     std::vector<int> ids;
     for (auto& sp : layoutFromMask(d.capMask).speakers) ids.push_back(sp.id);
     if ((int)ids.size() != d.capCh) {
         Layout l; ids.clear();
-        layoutFromName(d.capCh == 8 ? "7.1" : d.capCh == 6 ? "5.1" : d.capCh == 4 ? "quad" : "2.0", l);
+        layoutFromName("2.0", l);
         for (auto& sp : l.speakers) ids.push_back(sp.id);
         ids.resize(d.capCh, -1);
     }
@@ -345,12 +316,20 @@ bool LiveEngine::start(const Settings& s, std::string& err) {
     if (!d.renderer) { d.capStop = true; d.go.set_value(); d.capThread.join(); return false; }
     d.scene = makeScene(sources, d.capCh, outL, opt);
     d.scene.inIds = ids;
-    d.scene.inputName = d.cableOut.name;
+    d.scene.inputName = "Stereo des applications";
     d.scene.outputName = d.outEp.name;
     d.scene.plan = d.renderer->describe();
 
     d.ring.init((size_t)d.capRate * d.capCh);        // 1 seconde de marge
     d.incoming.assign((size_t)d.capRate * d.capCh, 0.f);
+    {
+        std::string he;
+        if (!d.hush.start(appDataDir() + L"\\sessions-sans-cable.txt", he)) {
+            d.capStop = true; d.go.set_value(); d.capThread.join();
+            err = he;
+            return false;
+        }
+    }
     d.inBuf.assign((size_t)16384 * d.capCh, 0.f);
     d.xfade.assign((size_t)16384 * d.renderer->outChannels(), 0.f);
     d.hist.assign(Impl::kHist * d.capCh, 0.f); d.primeIn.assign(Impl::kHist * d.capCh, 0.f);
@@ -359,7 +338,9 @@ bool LiveEngine::start(const Settings& s, std::string& err) {
     { auto al = computeDistanceAlignment(outL); d.align.setTargets(al.delaySec, al.gain); }
     if (s.followCableVolume) {
         std::string ve;
-        d.followVol = d.vol.start(d.cableIn.id, d.outEp.id, ve);
+        // Même périphérique des deux côtés : on lit le volume de la vraie sortie.
+        // En partagé, Windows l'applique déjà ; `gain()` ne sert qu'en exclusif sans volume matériel.
+        d.followVol = d.vol.start(d.outEp.id, d.outEp.id, ve);
         if (!d.followVol && d.warning.empty()) d.warning = ve;
     }
     d.stage.init(d.capCh, d.capRate, outRate, std::clamp(s.marginMs, 12, 200));
@@ -368,12 +349,6 @@ bool LiveEngine::start(const Settings& s, std::string& err) {
     d.procMs = 1000.0 * (d.renderer->latencyFrames() + d.lim.latencyFrames()) / outRate
              + 1000.0 * AdaptiveResampler::kHalf / d.capRate;
     setGainDb(s.gainDb);
-
-    if (!s.keepDefault) {
-        std::string e2;
-        if (setDefaultEndpoint(d.cableIn.id, e2)) d.switched = true;
-        else d.warning = e2 + " - choisissez CABLE Input comme sortie dans vos applications.";
-    }
 
     const int outCh = d.renderer->outChannels();
     const uint32_t outMask = (uint32_t)(outL.mask() & 0xFFFFFFFFu);
@@ -469,7 +444,7 @@ void LiveEngine::stop() {
     if (d.renderThread.joinable()) d.renderThread.join();
     if (d.capThread.joinable()) d.capThread.join();
     d.vol.stop();
-    if (d.switched) { std::string e; setDefaultEndpoint(d.outEp.id, e); d.switched = false; }
+    d.hush.stop();
     running_ = false;
     meters.reset();
 }
