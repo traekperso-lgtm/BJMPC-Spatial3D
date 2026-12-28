@@ -41,17 +41,21 @@ find_program(S3D_CARGO cargo REQUIRED)
 set(S3D_RUST_DIR ${CMAKE_CURRENT_SOURCE_DIR}/rust)
 if(MSVC)
   set(S3D_RUST_LIB ${S3D_RUST_DIR}/target/release/spatial3d_core.lib)
+  set(S3D_WASAPI_LIB ${S3D_RUST_DIR}/target/release/spatial3d_wasapi.lib)
   set(S3D_RUSTFLAGS "-C target-feature=+crt-static")
 else()
   set(S3D_RUST_LIB ${S3D_RUST_DIR}/target/release/libspatial3d_core.a)
+  set(S3D_WASAPI_LIB ${S3D_RUST_DIR}/target/release/libspatial3d_wasapi.a)
   set(S3D_RUSTFLAGS "")
 endif()
-file(GLOB_RECURSE S3D_RUST_SRC CONFIGURE_DEPENDS ${S3D_RUST_DIR}/spatial3d-core/src/*.rs)
+file(GLOB_RECURSE S3D_RUST_SRC CONFIGURE_DEPENDS ${S3D_RUST_DIR}/spatial3d-core/src/*.rs ${S3D_RUST_DIR}/spatial3d-wasapi/src/*.rs)
 add_custom_command(
   OUTPUT ${S3D_RUST_LIB}
   COMMAND ${CMAKE_COMMAND} -E env "RUSTFLAGS=${S3D_RUSTFLAGS}"
-          ${S3D_CARGO} build --release -p spatial3d-core --manifest-path ${S3D_RUST_DIR}/Cargo.toml
+          ${S3D_CARGO} build --release -p spatial3d-core -p spatial3d-wasapi --manifest-path ${S3D_RUST_DIR}/Cargo.toml
+  BYPRODUCTS ${S3D_WASAPI_LIB}
   DEPENDS ${S3D_RUST_SRC} ${S3D_RUST_DIR}/Cargo.toml ${S3D_RUST_DIR}/Cargo.lock
+          ${S3D_RUST_DIR}/spatial3d-wasapi/Cargo.toml
           ${CMAKE_CURRENT_SOURCE_DIR}/res/hrtf_kemar_48k.bin
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
   COMMENT "Compilation du cœur Rust spatial3d-core"
@@ -96,7 +100,7 @@ target_link_libraries(spatial3d_cli PRIVATE s3dcore)
 set_target_properties(spatial3d_cli PROPERTIES OUTPUT_NAME spatial3d-cli)
 if(WIN32)
   target_sources(spatial3d_cli PRIVATE src/wasapi_output.cpp src/direct_capture.cpp src/live.cpp src/engine.cpp res/spatial3d.rc)
-  target_link_libraries(spatial3d_cli PRIVATE advapi32)
+  target_link_libraries(spatial3d_cli PRIVATE advapi32 ${S3D_WASAPI_LIB})
   target_link_libraries(spatial3d_cli PRIVATE ole32 shell32 avrt)
   if(MINGW)
     target_link_options(spatial3d_cli PRIVATE -static-libgcc -static-libstdc++)
@@ -112,7 +116,7 @@ if(WIN32)
     ${IMGUI_DIR}/backends/imgui_impl_win32.cpp ${IMGUI_DIR}/backends/imgui_impl_dx11.cpp)
   target_include_directories(Spatial3D PRIVATE ${IMGUI_DIR})
   target_compile_definitions(Spatial3D PRIVATE UNICODE _UNICODE)
-  target_link_libraries(Spatial3D PRIVATE s3dcore d3d11 d3dcompiler dwmapi ole32 shell32 comdlg32 advapi32 avrt)
+  target_link_libraries(Spatial3D PRIVATE s3dcore ${S3D_WASAPI_LIB} d3d11 d3dcompiler dwmapi ole32 shell32 comdlg32 advapi32 avrt)
   if(MINGW)
     target_link_options(Spatial3D PRIVATE -static-libgcc -static-libstdc++ -municode)
   endif()

@@ -1,4 +1,5 @@
 #include "wasapi_output.h"
+#include "rust_wasapi.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -194,33 +195,41 @@ static void fillInfo(IMMDevice* dev, bool capture, const std::wstring& defId, En
     }
 }
 
-bool getEndpoint(const std::wstring& id, bool capture, Endpoint& out, std::string& err) {
-    ComInit com;
-    ComPtr<IMMDevice> dev;
-    HRESULT hr = openDevice(id, capture, dev);
-    if (FAILED(hr)) { err = hr2s(id.empty() ? "Aucun peripherique par defaut" : "Peripherique introuvable", hr); return false; }
-    fillInfo(dev.p, capture, defaultId(capture), out);
-    if (!out.mixChannels) { err = "Format du peripherique illisible : " + out.name; return false; }
-    return true;
+static Endpoint fromRust(const S3dEndpoint& in) {
+    Endpoint e;
+    e.id = std::wstring(reinterpret_cast<const wchar_t*>(in.id));
+    e.name = in.name;
+    e.capture = in.capture != 0;
+    e.isDefault = in.is_default != 0;
+    e.headphones = in.headphones != 0;
+    e.mixChannels = in.mix_channels;
+    e.mixRate = in.mix_rate;
+    e.mixMask = in.mix_mask;
+    e.physicalMask = in.physical_mask;
+    e.formFactor = in.form_factor;
+    return e;
 }
 
 bool listEndpoints(bool capture, std::vector<Endpoint>& out, std::string& err) {
-    ComInit com;
-    ComPtr<IMMDeviceEnumerator> en;
-    HRESULT hr = enumerator(en);
-    if (FAILED(hr)) { err = hr2s("Enumeration audio impossible", hr); return false; }
-    ComPtr<IMMDeviceCollection> col;
-    hr = en->EnumAudioEndpoints(capture ? eCapture : eRender, DEVICE_STATE_ACTIVE, &col);
-    if (FAILED(hr)) { err = hr2s("Enumeration audio impossible", hr); return false; }
-    UINT n = 0; col->GetCount(&n);
-    const std::wstring def = defaultId(capture);
-    for (UINT i = 0; i < n; ++i) {
-        ComPtr<IMMDevice> dev;
-        if (FAILED(col->Item(i, &dev))) continue;
-        Endpoint e; fillInfo(dev.p, capture, def, e);
-        out.push_back(e);
-    }
+    S3dEndpoint buf[64];
+    const int n = s3d_wasapi_list(capture ? 1 : 0, buf, 64);
+    if (n < 0) { err = "Enumeration audio impossible"; return false; }
+    for (int i = 0; i < n; ++i) out.push_back(fromRust(buf[i]));
     return true;
+}
+
+bool getEndpoint(const std::wstring& id, bool capture, Endpoint& out, std::string& err) {
+    std::vector<Endpoint> all;
+    if (!listEndpoints(capture, all, err)) return false;
+    for (const auto& e : all) {
+        if (id.empty() ? e.isDefault : e.id == id) {
+            out = e;
+            if (!out.mixChannels) { err = "Format du peripherique illisible : " + out.name; return false; }
+            return true;
+        }
+    }
+    err = id.empty() ? "Aucun peripherique par defaut" : "Peripherique introuvable";
+    return false;
 }
 
 // ---------------------------------------------------------------------------------------------
