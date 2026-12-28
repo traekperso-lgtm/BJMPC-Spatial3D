@@ -509,6 +509,10 @@ static void optionsSection(UiModel& m, UiActions& a) {
                "mode partagé si la carte refuse.");
     if (ImGui::Checkbox("Ne pas basculer la sortie Windows", &m.settings.keepDefault)) a.settingsChanged = a.needRestart = true;
     helpMarker("Cochez si vous préférez choisir « CABLE Input » vous-même dans chaque application.");
+    if (ImGui::Checkbox("Sans VB-Cable (stéréo)", &m.settings.directStereo)) a.settingsChanged = a.needRestart = true;
+    helpMarker("Capte le son des autres applications sans installer de câble. Windows a déjà mélangé ce son en stéréo : "
+               "les positions 5.1 et 7.1 des jeux et des films demandent VB-Cable. La sortie Windows n'est pas changée. "
+               "Windows 10 version 2004 ou plus récent.");
     ImGui::Spacing();
     ImGui::TextDisabled("Démarrage");
     if (ImGui::Checkbox("Avec Windows (zone de notification)", &m.settings.startWithWindows)) {
@@ -538,14 +542,20 @@ static void mainView(UiModel& m, UiActions& a, float s) {
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, on ? v4(153, 27, 27) : v4(17, 148, 136));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, on ? v4(185, 28, 28) : v4(20, 170, 156));
     ImGui::PushFont(font(F_HEAD));
-    ImGui::BeginDisabled(!m.vbCableInstalled || m.liveStarting);
+    ImGui::BeginDisabled((!m.vbCableInstalled && !m.settings.directStereo) || m.liveStarting);
     if (ImGui::Button(m.liveStarting ? "Démarrage…" : on ? "■  Arrêter" : "▶  Activer le son 3D", ImVec2(-FLT_MIN, 46 * s))) a.toggleLive = true;
     ImGui::EndDisabled();
     ImGui::PopFont();
     ImGui::PopStyleColor(3);
-    if (!m.vbCableInstalled) {
+    if (!m.vbCableInstalled && !m.settings.directStereo) {
         wrappedColored(kAmber, "VB-Cable n'est pas installé (ou l'ordinateur n'a pas redémarré depuis).");
         if (ImGui::Button("Télécharger VB-Cable", ImVec2(-FLT_MIN, 0))) a.openVbCableSite = true;
+        if (ImGui::Button("Continuer sans VB-Cable (stéréo)", ImVec2(-FLT_MIN, 0))) {
+            m.settings.directStereo = true;
+            a.settingsChanged = true;
+        }
+    } else if (m.settings.directStereo) {
+        wrappedColored(kAmber, "Sans VB-Cable : stéréo seulement. Les positions 5.1 et 7.1 demandent le câble.");
     }
     if (!m.liveError.empty()) wrappedColored(kRed, m.liveError);
     if (!m.liveWarning.empty()) wrappedColored(kAmber, m.liveWarning);
@@ -586,11 +596,14 @@ static void mainView(UiModel& m, UiActions& a, float s) {
             }
             const int bad = m.underruns + m.captureGlitches;
             if (bad == 0) snprintf(b, sizeof b, "0");
-            else snprintf(b, sizeof b, "%d  (sortie %d · VB-Cable %d)", bad, m.underruns, m.captureGlitches);
+            else snprintf(b, sizeof b, "%d  (sortie %d · %s %d)", bad, m.underruns,
+                          m.settings.directStereo ? "capture" : "VB-Cable", m.captureGlitches);
             row("Coupures", b, bad > 3 ? &kAmber : bad == 0 ? &kGreen : nullptr);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Sortie : le tampon de Spatial3D s'est vidé (fondu sans clic, la marge grandit seule).\n"
-                                  "VB-Cable : son perdu avant Spatial3D (VB-Cable ou capture en retard).");
+                                  m.settings.directStereo
+                                      ? "Capture : son perdu avant Spatial3D."
+                                      : "VB-Cable : son perdu avant Spatial3D (VB-Cable ou capture en retard).");
             row("WASAPI", m.liveOutputMode.rfind("exclusif", 0) == 0 ? "exclusif" : m.liveOutputMode.find("IAudioClient3") != std::string::npos ? "partagé faible latence" : "partagé");
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Capture : %s\nSortie : %s", m.liveCaptureMode.c_str(), m.liveOutputMode.c_str());

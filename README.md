@@ -98,6 +98,8 @@ au casque, il ne reste que de la stéréo, sans position. Spatial3D règle donc 
 et en fait la sortie par défaut : les jeux et films y envoient du vrai 7.1, que Spatial3D capte et
 spatialise vers la vraie carte son.
 
+Sans câble, cochez **Sans VB-Cable (stéréo)** ou lancez `spatial3d-cli --sans-cable`. Spatial3D capte alors le son des autres applications (Windows 10 version 2004 ou plus récent), baisse leur sortie directe et rejoue le son spatialisé. La sortie Windows ne change pas, et rien ne s'installe. Ce mode est stéréo : Windows a déjà mélangé chaque application avant la capture. Les positions 5.1 et 7.1 restent celles du mode VB-Cable.
+
 Au lancement (bouton « Activer le son 3D », ou `spatial3d-cli --temps-reel`) :
 1. VB-Cable est passé en 7.1 si besoin (une autorisation administrateur peut être demandée la 1re fois) ;
 2. la sortie actuelle est mémorisée comme « vraie sortie », VB-Cable devient la sortie par défaut ;
@@ -282,6 +284,7 @@ rendu normal (casque KEMAR et enceintes VBAP). SOFA, effet 8D et étalement rest
 | `src/convolver.*` | FFT et convolution partitionnée uniforme (overlap-save, bloc de 128, deux sources par FFT) |
 | `src/dsp.*` | Pièce virtuelle FDN, limiteur à anticipation, FTZ/DAZ |
 | `src/wasapi_output.*` | Périphériques Windows, lecture et capture WASAPI (IAudioClient3 faible latence, exclusif), réglage 7.1 et sortie par défaut (IPolicyConfig) |
+| `src/direct_capture.*` | Mode sans VB-Cable : capture stéréo des autres applications, son direct baissé puis rétabli |
 | `src/live.*` | Mode temps réel : VB-Cable → moteur → vraie sortie, restauration à la fermeture |
 | `src/live_core.*` | Anneau SPSC, rééchantillonneur sinc polyphase, régulateur de dérive d'horloge (portable, testé) |
 | `tests/test_core.cpp` | 82 vérifications (effet 8D, plancher de marge, HRTF interpolée à la fraction d'échantillon, marge qui se resserre, distance au casque, HRTF, distances, fidélité du rééchantillonneur, positions d’enceintes, identités, downmix, hauteurs, Ambisonique, ITD/ILD, dérive, limiteur, absence de clics, anneau, convolution, WAV) |

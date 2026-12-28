@@ -95,7 +95,7 @@ target_link_libraries(spatial3d_cli PRIVATE s3dcore)
 # Windows ne distingue pas la casse : cible « spatial3d_cli » (projet distinct de « Spatial3D »), exe spatial3d-cli.exe
 set_target_properties(spatial3d_cli PROPERTIES OUTPUT_NAME spatial3d-cli)
 if(WIN32)
-  target_sources(spatial3d_cli PRIVATE src/wasapi_output.cpp src/live.cpp src/engine.cpp res/spatial3d.rc)
+  target_sources(spatial3d_cli PRIVATE src/wasapi_output.cpp src/direct_capture.cpp src/live.cpp src/engine.cpp res/spatial3d.rc)
   target_link_libraries(spatial3d_cli PRIVATE advapi32)
   target_link_libraries(spatial3d_cli PRIVATE ole32 shell32 avrt)
   if(MINGW)
@@ -107,7 +107,7 @@ endif()
 if(WIN32)
   set(IMGUI_DIR ${CMAKE_SOURCE_DIR}/third_party/imgui)
   add_executable(Spatial3D WIN32
-    src/gui_main.cpp src/ui.cpp src/engine.cpp src/wasapi_output.cpp res/spatial3d.rc
+    src/gui_main.cpp src/ui.cpp src/engine.cpp src/wasapi_output.cpp src/direct_capture.cpp res/spatial3d.rc
     ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
     ${IMGUI_DIR}/backends/imgui_impl_win32.cpp ${IMGUI_DIR}/backends/imgui_impl_dx11.cpp)
   target_include_directories(Spatial3D PRIVATE ${IMGUI_DIR})

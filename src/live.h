@@ -17,6 +17,7 @@ struct LiveArgs {
     bool exclusive = false;       // sortie WASAPI exclusive
     bool rotate8d = false;        // casque : effet 8D
     bool standardLatency = false; // désactive la période WASAPI minimale
+    bool directStereo = false;    // sans VB-Cable : stéréo des autres applications
 };
 
 int runLive(const LiveArgs& a, std::atomic<bool>& stop);

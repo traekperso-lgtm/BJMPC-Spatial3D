@@ -50,6 +50,7 @@ struct Args {
     double spread = -1, room = -1, gainDb = 0;
     bool forceAmbi = false, infoOnly = false, help = false, list = false;
     bool live = false, devices = false, configCable = false, restore = false, keepDefault = false, exclusive = false;
+    bool directStereo = false;
     bool rotate8d = false;
     std::string inName, outName;
     double latency = 0;          // 0 = marge apprise (minimum 12 ms)
@@ -75,6 +76,7 @@ static void usage() {
         "  --dispositions          liste les dispositions connues\n\n"
         "Temps reel :\n"
         "  --temps-reel            capte VB-Cable (7.1) et spatialise vers la vraie sortie\n"
+        "  --sans-cable            sans VB-Cable : stereo des autres applications (Windows 10 2004+)\n"
         "  --vers <nom>            vraie sortie (partie du nom ; memorisee pour la suite)\n"
         "  --entree <nom>          autre entree que VB-Cable\n"
         "  --latence <ms>          marge initiale (defaut 12, minimum 12, augmente seule si coupure)\n"
@@ -102,6 +104,7 @@ static bool parse(int argc, char** argv, Args& a, std::string& err) {
         else if (s == "--info") a.infoOnly = true;
         else if (s == "--dispositions") a.list = true;
         else if (s == "--temps-reel" || s == "--live") a.live = true;
+        else if (s == "--sans-cable") { a.live = true; a.directStereo = true; }
         else if (s == "--vers" || s == "--to") { if (!next(a.outName)) return false; }
         else if (s == "--entree" || s == "--from") { if (!next(a.inName)) return false; }
         else if (s == "--latence") { if (!nextD(a.latency)) return false; }
@@ -137,7 +140,7 @@ int run(int argc, char** argv) {
         la.inputName = a.inName; la.outputName = a.outName; la.sortie = a.sortie; la.sofa = a.sofa;
         la.spread = a.spread >= 0 ? std::min(a.spread, 90.0) : 0; la.room = a.room; la.gainDb = a.gainDb;
         la.latencyMs = (int)a.latency; la.keepDefault = a.keepDefault; la.exclusive = a.exclusive; la.rotate8d = a.rotate8d;
-        la.standardLatency = a.standardLatency;
+        la.standardLatency = a.standardLatency; la.directStereo = a.directStereo;
         return runLive(la, gStop);
     }
 #else

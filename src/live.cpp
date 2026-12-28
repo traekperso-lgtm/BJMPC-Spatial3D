@@ -1,4 +1,5 @@
 #include "live.h"
+#include "direct_capture.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -36,6 +37,7 @@ int restoreOutput() {
     std::string err;
     const std::wstring id = loadSavedOutput();
     if (id.empty()) { fprintf(stderr, "Aucune sortie memorisee\n"); return 1; }
+    restoreHushedSessions(appDataDir() + L"\\sessions-sans-cable.txt");
     if (!setDefaultEndpoint(id, err)) { fprintf(stderr, "Erreur : %s\n", err.c_str()); return 1; }
     Endpoint e; getEndpoint(id, false, e, err);
     printf("Sortie par defaut remise sur : %s\n", e.name.c_str());
@@ -61,13 +63,15 @@ int runLive(const LiveArgs& a, std::atomic<bool>& stop) {
     s.keepDefault = a.keepDefault; s.exclusive = s.exclusive || a.exclusive;
     s.rotation8d = s.rotation8d || a.rotate8d;
     if (a.standardLatency) s.lowLatency = false;
+    if (a.directStereo) s.directStereo = true;
 
     LiveEngine eng;
     if (!eng.start(s, err)) { fprintf(stderr, "Erreur : %s\n", err.c_str()); return 1; }
     const Scene sc = eng.scene();
     printf("Entree : %s\nSortie : %s\n\n%s\n", sc.inputName.c_str(), sc.outputName.c_str(), sc.plan.c_str());
     if (!eng.status().warning.empty()) printf("ATTENTION : %s\n", eng.status().warning.c_str());
-    if (!s.keepDefault) printf("Sortie par defaut de Windows : VB-Cable (remise a la fermeture)\n");
+    if (s.directStereo) printf("Mode sans VB-Cable : stereo des autres applications, sortie inchangee\n");
+    else if (!s.keepDefault) printf("Sortie par defaut de Windows : VB-Cable (remise a la fermeture)\n");
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
     {
         const auto st0 = eng.status();

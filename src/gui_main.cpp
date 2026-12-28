@@ -1,5 +1,6 @@
 // Spatial3D — application graphique Windows (Dear ImGui + Direct3D 11)
 #include "engine.h"
+#include "direct_capture.h"
 #include "renderer.h"
 #include "ui.h"
 
@@ -234,6 +235,7 @@ void applyActions(const UiActions& a) {
     }
     if (a.restoreSound) {
         stopLive();
+        restoreHushedSessions(appDataDir() + L"\\sessions-sans-cable.txt");
         std::string err;
         const std::wstring id = !g_m.settings.outputId.empty() ? g_m.settings.outputId : loadSavedOutput();
         if (!id.empty()) setDefaultEndpoint(id, err);
@@ -431,6 +433,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nShow) {
         return 0;
     }
     prepareProcessForAudio();
+    restoreHushedSessions(appDataDir() + L"\\sessions-sans-cable.txt");
 
     using SetCtx = BOOL(WINAPI*)(HANDLE);
     if (auto f = (SetCtx)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext"))
