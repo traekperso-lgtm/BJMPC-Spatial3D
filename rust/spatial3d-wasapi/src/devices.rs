@@ -114,7 +114,7 @@ unsafe fn fill(dev: &IMMDevice, capture: bool, default_id: &str) -> EndpointInfo
                 info.mix_rate = (*mix).nSamplesPerSec as i32;
                 if (*mix).wFormatTag == 0xFFFE && (*mix).cbSize >= 22 {
                     let ext = mix as *const windows::Win32::Media::Audio::WAVEFORMATEXTENSIBLE;
-                    info.mix_mask = (*ext).dwChannelMask;
+                    info.mix_mask = std::ptr::addr_of!((*ext).dwChannelMask).read_unaligned();
                 }
                 if info.mix_mask == 0 {
                     info.mix_mask = default_mask(info.mix_channels);

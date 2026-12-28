@@ -5,9 +5,25 @@
 //! ne expose que des erreurs : la VM d'intégration ne peut pas ouvrir de carte son.
 
 #[cfg(windows)]
+mod capture;
+#[cfg(windows)]
+mod com;
+#[cfg(windows)]
 mod devices;
 #[cfg(windows)]
 mod ffi;
+#[cfg(windows)]
+mod hush;
+#[cfg(windows)]
+mod loopback;
+#[cfg(windows)]
+mod policy;
+#[cfg(windows)]
+mod process;
+#[cfg(windows)]
+mod render;
+#[cfg(windows)]
+mod volume;
 
 #[cfg(windows)]
 pub use devices::{list_endpoints, EndpointInfo};

@@ -47,7 +47,7 @@ Une VM sans `/dev/snd` ne peut pas prouver la latence périphérique ni l’éco
   onset (la mesure).
 - CLI hors ligne : blocs de 64 (1,33 ms à 48 kHz), sans périphérique.
 - ALSA : période demandée via `snd_pcm_set_params`. Non mesurable ici.
-- WASAPI exclusif / IAudioClient3 : toujours dans le moteur C++ Windows, non modifié.
+- WASAPI : la chaîne Windows (`spatial3d-wasapi`) ouvre le pilote en Rust, y compris lecture exclusive, IAudioClient3, capture, volume et mode sans VB-Cable. Non mesurable sur cette VM Linux.
 
 ## Mesures sur la VM (rendu CLI, pas une écoute)
 

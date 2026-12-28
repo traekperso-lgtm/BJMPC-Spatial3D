@@ -36,6 +36,7 @@ name = "spatial3d-wasapi"
 version = "0.9.0"
 dependencies = [
  "windows",
+ "windows-core",
 ]
 
 [[package]]

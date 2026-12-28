@@ -264,7 +264,7 @@ HRTF SOFA en local : `vcpkg install libmysofa:x64-windows` puis
 Sous Linux (développement du moteur, rendu `--wav` uniquement) :
 `cmake -S . -B build && cmake --build build && ./build/s3d_tests`
 
-Cœur Rust (spatialisation 3D temps réel, portable) : voir [`rust/README.md`](rust/README.md).
+Cœur Rust (spatialisation 3D temps réel) et chaîne WASAPI : voir [`rust/README.md`](rust/README.md).
 `cd rust && cargo test --workspace --release`. L’application Windows appelle ce crate pour le
 rendu normal (casque KEMAR et enceintes VBAP). SOFA, effet 8D et étalement restent en C++.
 
@@ -283,8 +283,9 @@ rendu normal (casque KEMAR et enceintes VBAP). SOFA, effet 8D et étalement rest
 | `src/hrtf_builtin.*` | HRTF KEMAR intégrée (`res/hrtf_kemar_48k.bin`, fabriquée par `tools/make_hrtf.py`) |
 | `src/convolver.*` | FFT et convolution partitionnée uniforme (overlap-save, bloc de 128, deux sources par FFT) |
 | `src/dsp.*` | Pièce virtuelle FDN, limiteur à anticipation, FTZ/DAZ |
-| `src/wasapi_output.*` | Périphériques Windows, lecture et capture WASAPI (IAudioClient3 faible latence, exclusif), réglage 7.1 et sortie par défaut (IPolicyConfig) |
-| `src/direct_capture.*` | Mode sans VB-Cable : capture stéréo des autres applications, son direct baissé puis rétabli |
+| `rust/spatial3d-wasapi` | Chaîne WASAPI en Rust : périphériques, lecture, capture, volume, format 7.1, sortie par défaut, mode sans VB-Cable |
+| `src/wasapi_output.*` | Pont C++ vers la chaîne WASAPI Rust, pour l’interface et la ligne de commande |
+| `src/direct_capture.*` | Pont C++ du mode sans VB-Cable vers la capture et les sessions en Rust |
 | `src/live.*` | Mode temps réel : VB-Cable → moteur → vraie sortie, restauration à la fermeture |
 | `src/live_core.*` | Anneau SPSC, rééchantillonneur sinc polyphase, régulateur de dérive d'horloge (portable, testé) |
 | `tests/test_core.cpp` | 82 vérifications (effet 8D, plancher de marge, HRTF interpolée à la fraction d'échantillon, marge qui se resserre, distance au casque, HRTF, distances, fidélité du rééchantillonneur, positions d’enceintes, identités, downmix, hauteurs, Ambisonique, ITD/ILD, dérive, limiteur, absence de clics, anneau, convolution, WAV) |
