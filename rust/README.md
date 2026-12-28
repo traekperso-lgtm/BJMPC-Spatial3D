@@ -4,6 +4,22 @@ Réécriture du **cœur temps réel** de spatialisation. L’application Windows
 et `spatial3d-cli` appellent ce crate pour le rendu normal. Un fichier SOFA, l’effet 8D et
 l’étalement restent sur le moteur C++, qui les possède déjà.
 
+## Chemin direct (source binaire)
+
+La CLI Rust lit le WAV tel quel (`spatial3d-core::decode`) : format, fréquence et masque
+de canaux d’origine. Les échantillons ne sont pas rééchantillonnés. Une seule conversion
+vers f32 alimente le moteur, par blocs, sans copie flottante du fichier entier.
+
+Formats gérés : PCM 8/16/24/32 bits, IEEE float 32/64 bits, `WAVE_FORMAT_EXTENSIBLE`.
+Refusés (pas de transcodage) : compressé, A-law, µ-law, RF64, AIFF, FLAC.
+
+`--copie-native` réécrit la source dans son format. `--conserver-pcm` quantifie une seule
+fois le rendu spatialisé vers le PCM d’entrée. Sinon la sortie est un WAV float 32 à la
+fréquence native (le DSP est f32). Si la source n’est pas à 48 kHz, seules les réponses
+HRTF KEMAR sont rééchantillonnées.
+
+L’interface Windows reste l’hôte du temps réel ; elle n’a pas été réécrite.
+
 ## Ce que fait le moteur
 
 - Traitement **f32**, blocs jusqu’à 256 trames (la CLI utilise 64).
@@ -34,6 +50,9 @@ cd rust
 cargo test --workspace --release
 cargo build --release -p spatial3d-cli
 ./target/release/spatial3d-cli entree.wav --wav sortie.wav --sortie casque
+./target/release/spatial3d-cli entree.wav --wav stereo.wav --sortie stereo
+./target/release/spatial3d-cli entree.wav --wav libre.wav --enceintes "0,0;120,0;-120,30"
+./target/release/spatial3d-cli entree.wav --copie-native copie.wav
 ./target/release/spatial3d-cli mono.wav --wav gauche.wav --sortie casque --objet --az 90 --el 0 --dist 1.5
 ```
 
