@@ -121,6 +121,76 @@ pub unsafe extern "C" fn s3d_engine_out_channels(engine: *const S3dEngine) -> u3
     }
 }
 
+/// Met à jour les poses (azimut, élévation, distance, gain). Hors création, pour l’effet 8D.
+#[no_mangle]
+pub unsafe extern "C" fn s3d_engine_set_poses(
+    engine: *mut S3dEngine,
+    poses: *const S3dPose,
+    pose_count: u32,
+) -> i32 {
+    if engine.is_null() || poses.is_null() {
+        return -1;
+    }
+    let n = pose_count as usize;
+    if n == 0 || n > MAX_OBJECTS {
+        return -1;
+    }
+    let raw = std::slice::from_raw_parts(poses, n);
+    let mut owned = [ObjectPose::default(); MAX_OBJECTS];
+    for (i, p) in raw.iter().enumerate() {
+        owned[i] = ObjectPose {
+            azimuth_deg: p.azimuth_deg,
+            elevation_deg: p.elevation_deg,
+            distance_m: if p.distance_m.is_finite() {
+                p.distance_m
+            } else {
+                1.5
+            },
+            gain: if p.gain.is_finite() { p.gain } else { 0.0 },
+            mute: false,
+        };
+    }
+    (*engine).engine.set_poses(&owned[..n]);
+    0
+}
+
+/// Gains VBAP d’une direction vers la disposition. `gains_out` a `speaker_count` cases.
+#[no_mangle]
+pub unsafe extern "C" fn s3d_speaker_gains(
+    speakers: *const S3dSpeaker,
+    speaker_count: u32,
+    azimuth_deg: f32,
+    elevation_deg: f32,
+    gains_out: *mut f32,
+) -> i32 {
+    let n = speaker_count as usize;
+    if speakers.is_null() || gains_out.is_null() || n == 0 || n > 32 {
+        return -1;
+    }
+    let raw = std::slice::from_raw_parts(speakers, n);
+    let mut layout = Layout {
+        name: "sortie".into(),
+        speakers: Vec::with_capacity(n),
+        headphones: false,
+    };
+    for (i, sp) in raw.iter().enumerate() {
+        layout.speakers.push(Speaker {
+            id: ChannelId::from_i32(i as i32),
+            az: sp.azimuth_deg,
+            el: sp.elevation_deg,
+            dist: DEFAULT_DIST,
+            lfe: sp.lfe != 0,
+        });
+    }
+    let panner = crate::vbap::Panner::new(&layout);
+    let g = panner.gains(azimuth_deg, elevation_deg);
+    let out = std::slice::from_raw_parts_mut(gains_out, n);
+    for i in 0..n {
+        out[i] = g.get(i).copied().unwrap_or(0.0);
+    }
+    0
+}
+
 /// Traite `frames` trames, par blocs d’au plus 256. Aucune allocation.
 #[no_mangle]
 pub unsafe extern "C" fn s3d_engine_process(

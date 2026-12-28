@@ -1,8 +1,8 @@
 # Spatial3D — cœur Rust
 
 Réécriture du **cœur temps réel** de spatialisation. L’application Windows (`Spatial3D.exe`)
-et `spatial3d-cli` appellent ce crate pour le rendu normal. Un fichier SOFA, l’effet 8D et
-l’étalement restent sur le moteur C++, qui les possède déjà.
+et `spatial3d-cli` appellent ce crate pour tout le rendu. L’ancien moteur C++ (SOFA,
+étalement, convolution) est dans `ARCHIVES/`. L’effet 8D tourne les poses du crate.
 
 ## Chemin direct (source binaire)
 

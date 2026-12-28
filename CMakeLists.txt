@@ -27,16 +27,8 @@ if(WIN32)
   add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 
-# ---- HRTF mesurée intégrée (MIT KEMAR égalisée, voir tools/make_hrtf.py) ----
-set(S3D_HRTF_BIN ${CMAKE_CURRENT_SOURCE_DIR}/res/hrtf_kemar_48k.bin)
-set(S3D_HRTF_CPP ${CMAKE_CURRENT_BINARY_DIR}/hrtf_kemar_data.cpp)
-add_custom_command(OUTPUT ${S3D_HRTF_CPP}
-  COMMAND ${CMAKE_COMMAND} -DIN=${S3D_HRTF_BIN} -DOUT=${S3D_HRTF_CPP} -DNAME=kHrtfKemar
-          -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
-  DEPENDS ${S3D_HRTF_BIN} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
-  COMMENT "Integration de l'HRTF KEMAR")
-
 # ---- Cœur Rust, lié à l’interface et à la ligne de commande ----
+# L’HRTF KEMAR est embarquée dans le crate Rust (`res/hrtf_kemar_48k.bin`).
 find_program(S3D_CARGO cargo REQUIRED)
 set(S3D_RUST_DIR ${CMAKE_CURRENT_SOURCE_DIR}/rust)
 if(MSVC)
@@ -63,8 +55,7 @@ add_dependencies(spatial3d_core spatial3d_rust)
 
 # ---- Cœur portable (aucune dépendance) ----
 add_library(s3dcore STATIC
-  src/layout.cpp src/vbap.cpp src/sources.cpp src/renderer.cpp src/dsp.cpp src/wav_writer.cpp src/wav_reader.cpp src/live_core.cpp src/convolver.cpp
-  src/hrtf_builtin.cpp ${S3D_HRTF_CPP})
+  src/layout.cpp src/sources.cpp src/renderer.cpp src/dsp.cpp src/wav_writer.cpp src/wav_reader.cpp src/live_core.cpp)
 target_include_directories(s3dcore PUBLIC src)
 target_link_libraries(s3dcore PUBLIC spatial3d_core)
 add_dependencies(s3dcore spatial3d_rust)
@@ -74,20 +65,7 @@ if(MSVC)
 else()
   target_link_libraries(s3dcore PUBLIC gcc_s util rt pthread dl m)
 endif()
-if(S3D_WITH_MYSOFA)
-  find_package(mysofa CONFIG QUIET)
-  if(TARGET mysofa::mysofa-shared)
-    target_link_libraries(s3dcore PUBLIC mysofa::mysofa-shared)
-  elseif(TARGET mysofa::mysofa-static)
-    target_link_libraries(s3dcore PUBLIC mysofa::mysofa-static)
-  else()
-    find_library(MYSOFA_LIB mysofa REQUIRED)
-    find_path(MYSOFA_INC mysofa.h REQUIRED)
-    target_include_directories(s3dcore PUBLIC ${MYSOFA_INC})
-    target_link_libraries(s3dcore PUBLIC ${MYSOFA_LIB})
-  endif()
-  target_compile_definitions(s3dcore PUBLIC S3D_WITH_MYSOFA)
-endif()
+# SOFA / libmysofa : ancienne voie C++, conservée dans ARCHIVES. Le rendu actif utilise la KEMAR Rust.
 
 # ---- Exécutable ----
 add_executable(spatial3d_cli src/main.cpp)

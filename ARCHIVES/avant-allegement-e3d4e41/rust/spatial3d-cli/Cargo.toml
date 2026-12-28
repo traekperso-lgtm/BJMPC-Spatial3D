@@ -1,0 +1,10 @@
+[package]
+name = "spatial3d-cli"
+version = "0.9.0"
+edition = "2021"
+description = "Rendu WAV et lecture ALSA du cœur Spatial3D Rust"
+license = "MIT"
+publish = false
+
+[dependencies]
+spatial3d-core = { path = "../spatial3d-core" }
