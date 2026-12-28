@@ -263,10 +263,10 @@ Sous Linux (développement du moteur, rendu `--wav` uniquement) :
 `cmake -S . -B build && cmake --build build && ./build/s3d_tests`
 
 Cœur Rust (spatialisation 3D temps réel, portable) : voir [`rust/README.md`](rust/README.md).
-`cd rust && cargo test --workspace --release`. L’application Windows appelle ce crate pour le
-rendu normal (casque KEMAR et enceintes VBAP). SOFA, effet 8D et étalement restent en C++.
-La CLI Rust (`spatial3d-cli` du workspace) lit le WAV dans son format natif, conserve la
-fréquence source, puis spatialise (casque, stéréo, layouts nommés ou `--enceintes`).
+`cd rust && cargo test --workspace --release`. L’application Windows n’utilise plus que ce
+moteur pour le casque, les enceintes et l’effet 8D. L’ancien double moteur C++ (VBAP,
+convolution, SOFA, étalement) est dans [`ARCHIVES/`](ARCHIVES/LISEZMOI.md).
+La CLI Rust lit le WAV dans son format natif, conserve la fréquence source, puis spatialise.
 
 ## Architecture
 
@@ -278,11 +278,10 @@ fréquence source, puis spatialise (casque, stéréo, layouts nommés ou `--ence
 | `src/wav_reader.*` / `wav_writer.*` | Lecture et écriture WAV (PCM/flottant, EXTENSIBLE) pour la ligne de commande |
 | `src/layout.*` | Dispositions (masques identiques à `SPEAKER_*` de Windows) et positions normalisées |
 | `src/sources.*` | Sources virtuelles : 1 par canal, ou décodage Ambisonique |
-| `src/vbap.*` | VBAP 2D/3D, enveloppe convexe, enceintes imaginaires, étalement MDAP |
-| `src/renderer.*` | Rendu enceintes (matrice de gains) et casque (HRTF mesurée + réflexions précoces) |
-| `src/hrtf_builtin.*` | HRTF KEMAR intégrée (`res/hrtf_kemar_48k.bin`, fabriquée par `tools/make_hrtf.py`) |
-| `src/convolver.*` | FFT et convolution partitionnée uniforme (overlap-save, bloc de 128, deux sources par FFT) |
+| `src/renderer.*` | Hôte du rendu : mixage des sources, LFE, pièce, appel du cœur Rust |
 | `src/dsp.*` | Pièce virtuelle FDN, limiteur à anticipation, FTZ/DAZ |
+| `rust/spatial3d-core` | Seul moteur de spatialisation : HRTF KEMAR, VBAP, Ambisonique, 8D |
+| `ARCHIVES/` | Version complète d’avant l’allègement |
 | `src/wasapi_output.*` | Périphériques Windows, lecture et capture WASAPI (IAudioClient3 faible latence, exclusif), réglage 7.1 et sortie par défaut (IPolicyConfig) |
 | `src/live.*` | Mode temps réel : VB-Cable → moteur → vraie sortie, restauration à la fermeture |
 | `src/live_core.*` | Anneau SPSC, rééchantillonneur sinc polyphase, régulateur de dérive d'horloge (portable, testé) |

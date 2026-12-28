@@ -17,15 +17,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: libmysofa (HRTF mesurées)
-        run: vcpkg install libmysofa:x64-windows
-
       - name: Configuration
         shell: pwsh
-        run: >
-          cmake -S . -B build -A x64
-          -DS3D_WITH_MYSOFA=ON
-          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+        run: cmake -S . -B build -A x64
 
       - name: Compilation
         run: cmake --build build --config Release
@@ -39,8 +33,6 @@ jobs:
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item build/Release/Spatial3D.exe, build/Release/spatial3d-cli.exe dist/
           Copy-Item build/Release/*.dll dist/ -ErrorAction SilentlyContinue
-          Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows" -Recurse -Filter *.sofa |
-            Copy-Item -Destination dist/
           Copy-Item README.md, Spatial3D-temps-reel.bat dist/
           "Taille du paquet : {0:N1} Mo" -f ((Get-ChildItem dist -Recurse | Measure-Object Length -Sum).Sum / 1MB)
 
