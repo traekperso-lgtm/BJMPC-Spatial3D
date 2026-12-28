@@ -1,20 +1,27 @@
 mod alsa;
-mod wav;
 
+use spatial3d_core::decode::{decode_wav_file, HANDLED_FORMATS};
+use spatial3d_core::direct::{spatialize, write_native, write_render, DirectOptions, DirectSink};
 use spatial3d_core::engine::{Engine, EngineConfig, OutputKind};
-use spatial3d_core::layout::layout_from_name;
+use spatial3d_core::layout::{layout_from_name, layout_from_speakers};
 use spatial3d_core::params::ObjectPose;
 use std::env;
-use wav::{read_wav, write_wav_f32};
 
 fn usage() {
     eprintln!(
-        "spatial3d-cli-rs — cœur Spatial3D Rust
-  spatial3d-cli-rs <in.wav> --wav <out.wav> [--sortie casque|5.1|7.1|7.1.4]
+        "spatial3d-cli-rs — chemin direct Spatial3D
+  spatial3d-cli-rs <in.wav> --wav <out.wav> [--sortie casque|stereo|5.1|7.1|7.1.4]
+  spatial3d-cli-rs <in.wav> --wav <out.wav> --enceintes az,el;az,el;...
+  spatial3d-cli-rs <in.wav> --copie-native <out.wav>
+  spatial3d-cli-rs <in.wav> --info
+  spatial3d-cli-rs --formats
   spatial3d-cli-rs --live [--device hw:0,0] [--latence-us 2000]
   spatial3d-cli-rs --objet --az <deg> --el <deg> --dist <m> --wav out.wav   (entrée mono)
 
-Azimut positif = gauche. Casque = binaural HRTF. Enceintes = VBAP."
+Le WAV est lu dans son format natif. La fréquence source est conservée.
+Casque = HRTF KEMAR. Enceintes = VBAP 2D/3D. Azimut positif = gauche.
+
+Formats : {HANDLED_FORMATS}"
     );
 }
 
@@ -30,15 +37,51 @@ fn main() {
     }
 }
 
+fn parse_speakers(spec: &str) -> Result<Vec<(f32, f32)>, String> {
+    let mut out = Vec::new();
+    for part in spec.split(';') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let mut it = part.split(',');
+        let az: f32 = it
+            .next()
+            .ok_or("enceinte az,el")?
+            .trim()
+            .parse()
+            .map_err(|_| "azimut d’enceinte")?;
+        let el: f32 = it
+            .next()
+            .ok_or("enceinte az,el")?
+            .trim()
+            .parse()
+            .map_err(|_| "élévation d’enceinte")?;
+        out.push((az, el));
+    }
+    if out.is_empty() {
+        return Err("--enceintes vide".into());
+    }
+    Ok(out)
+}
+
 fn run(args: &[String]) -> Result<(), String> {
+    if args.iter().any(|a| a == "--formats") {
+        println!("{HANDLED_FORMATS}");
+        return Ok(());
+    }
     let mut input = None;
     let mut wav_out = None;
+    let mut native_out = None;
     let mut sortie = "casque".to_string();
+    let mut speakers_spec = None;
     let mut live = false;
     let mut device = "default".to_string();
     let mut latency_us = 2000u32;
     let mut objet = false;
     let mut ambisonics = false;
+    let mut info = false;
+    let mut keep_pcm = false;
     let mut az = 0.0f32;
     let mut el = 0.0f32;
     let mut dist = 1.5f32;
@@ -49,9 +92,17 @@ fn run(args: &[String]) -> Result<(), String> {
                 i += 1;
                 wav_out = Some(args.get(i).ok_or("--wav demande un chemin")?.clone());
             }
+            "--copie-native" => {
+                i += 1;
+                native_out = Some(args.get(i).ok_or("--copie-native")?.clone());
+            }
             "--sortie" => {
                 i += 1;
                 sortie = args.get(i).ok_or("--sortie")?.clone();
+            }
+            "--enceintes" => {
+                i += 1;
+                speakers_spec = Some(args.get(i).ok_or("--enceintes")?.clone());
             }
             "--live" => live = true,
             "--device" => {
@@ -64,6 +115,8 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             "--objet" => objet = true,
             "--ambisonique" | "--ambisonics" => ambisonics = true,
+            "--info" => info = true,
+            "--conserver-pcm" => keep_pcm = true,
             "--az" => {
                 i += 1;
                 az = args.get(i).ok_or("--az")?.parse().map_err(|_| "az")?;
@@ -86,28 +139,34 @@ fn run(args: &[String]) -> Result<(), String> {
         return run_live(&device, latency_us, &sortie);
     }
     let input = input.ok_or("fichier d’entrée manquant")?;
-    let wav_out = wav_out.ok_or("--wav obligatoire hors Windows / sans --live")?;
-    let wav = read_wav(&input)?;
-    let layout = layout_from_name(&sortie).ok_or("disposition inconnue")?;
-    let headphones = layout.headphones;
-    let in_ch = wav.channels;
-    let mut eng = Engine::new(EngineConfig {
-        sample_rate: wav.sample_rate as f32,
-        input_channels: in_ch,
-        output: if headphones {
-            OutputKind::Headphones
-        } else {
-            OutputKind::Speakers
-        },
-        layout: if headphones { None } else { Some(layout.clone()) },
-        max_block: 128,
-        ambisonics,
-    })?;
+    let native = decode_wav_file(&input)?;
+    if info {
+        println!("{}", native.describe());
+        println!("{HANDLED_FORMATS}");
+        return Ok(());
+    }
+    if let Some(path) = native_out {
+        write_native(&path, &native)?;
+        println!(
+            "Copie native {} → {} ({})",
+            input,
+            path,
+            native.describe()
+        );
+        return Ok(());
+    }
+    let wav_out = wav_out.ok_or("--wav obligatoire hors --live / --info / --copie-native")?;
+    let sink = if let Some(spec) = speakers_spec {
+        DirectSink::Speakers(layout_from_speakers("libre", &parse_speakers(&spec)?)?)
+    } else {
+        DirectSink::from_name(&sortie)?
+    };
+    let mut poses = None;
     if objet {
-        if in_ch != 1 {
+        if native.channels != 1 {
             return Err("--objet attend un WAV mono".into());
         }
-        eng.set_poses(&[ObjectPose {
+        poses = Some(vec![ObjectPose {
             azimuth_deg: az,
             elevation_deg: el,
             distance_m: dist,
@@ -115,24 +174,25 @@ fn run(args: &[String]) -> Result<(), String> {
             mute: false,
         }]);
     }
-    let frames = wav.samples.len() / in_ch;
-    let out_ch = eng.output_channels();
-    let mut output = vec![0.0f32; frames * out_ch];
-    let block = 64usize;
-    let mut f = 0;
-    while f < frames {
-        let n = (frames - f).min(block);
-        eng.process(
-            &wav.samples[f * in_ch..(f + n) * in_ch],
-            &mut output[f * out_ch..(f + n) * out_ch],
-            n,
-        );
-        f += n;
-    }
-    write_wav_f32(&wav_out, out_ch as u16, wav.sample_rate, &output)?;
+    let render = spatialize(
+        &native,
+        &DirectOptions {
+            sink,
+            poses,
+            ambisonics,
+            limiter: true,
+            block: 64,
+        },
+    )?;
+    write_render(&wav_out, &render, keep_pcm)?;
     println!(
-        "Rendu {} → {} ({} canaux, {} Hz, blocs de {block})",
-        input, wav_out, out_ch, wav.sample_rate
+        "Direct {} → {} ({} → {} canaux, {} Hz, {})",
+        input,
+        wav_out,
+        native.channels,
+        render.channels,
+        render.sample_rate,
+        native.format.name()
     );
     Ok(())
 }
@@ -150,7 +210,6 @@ fn run_live(device: &str, latency_us: u32, sortie: &str) -> Result<(), String> {
         max_block: 128,
         ambisonics: false,
     })?;
-    // banc : sinus 440 Hz placé à gauche, pour vérifier le chemin ALSA si une carte existe
     let mut phase = 0.0f32;
     println!("ALSA {device}, latence demandée {latency_us} µs, blocs 64, float 32, soft_resample=0");
     alsa::play_f32(device, 2, 48_000, latency_us, |buf| {

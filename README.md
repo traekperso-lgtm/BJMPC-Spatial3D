@@ -265,6 +265,8 @@ Sous Linux (développement du moteur, rendu `--wav` uniquement) :
 Cœur Rust (spatialisation 3D temps réel, portable) : voir [`rust/README.md`](rust/README.md).
 `cd rust && cargo test --workspace --release`. L’application Windows appelle ce crate pour le
 rendu normal (casque KEMAR et enceintes VBAP). SOFA, effet 8D et étalement restent en C++.
+La CLI Rust (`spatial3d-cli` du workspace) lit le WAV dans son format natif, conserve la
+fréquence source, puis spatialise (casque, stéréo, layouts nommés ou `--enceintes`).
 
 ## Architecture
 
