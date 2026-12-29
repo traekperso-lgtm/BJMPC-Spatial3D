@@ -1,8 +1,8 @@
 # Spatial3D — cœur Rust
 
 Réécriture du **cœur temps réel** de spatialisation. L’application Windows (`Spatial3D.exe`)
-et `spatial3d-cli` appellent ce crate pour le rendu normal. Un fichier SOFA, l’effet 8D et
-l’étalement restent sur le moteur C++, qui les possède déjà.
+et `spatial3d-cli` appellent ce crate pour tout le rendu. L’ancien moteur C++ (SOFA,
+étalement, convolution) est dans `ARCHIVES/`. L’effet 8D tourne les poses du crate.
 
 ## Chemin direct (source binaire)
 
@@ -66,7 +66,7 @@ Une VM sans `/dev/snd` ne peut pas prouver la latence périphérique ni l’éco
   onset (la mesure).
 - CLI hors ligne : blocs de 64 (1,33 ms à 48 kHz), sans périphérique.
 - ALSA : période demandée via `snd_pcm_set_params`. Non mesurable ici.
-- WASAPI exclusif / IAudioClient3 : toujours dans le moteur C++ Windows, non modifié.
+- WASAPI : crate `spatial3d-wasapi` (lecture, capture des autres applications, volume). Non mesurable sur une VM sans carte son.
 
 ## Mesures sur la VM (rendu CLI, pas une écoute)
 

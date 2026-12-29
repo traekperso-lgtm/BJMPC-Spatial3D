@@ -1,6 +1,6 @@
 @echo off
-rem Spatial3D en direct : le son de Windows passe par VB-Cable puis est spatialise vers la vraie sortie.
-rem Fermer cette fenetre (ou Ctrl+C) remet la sortie audio normale.
+rem Spatial3D en direct : le son des autres applications est capture, spatialise, puis envoye a la vraie sortie.
+rem La sortie par defaut de Windows n'est pas changee. Fermer cette fenetre (ou Ctrl+C) retablit le son direct.
 title Spatial3D - temps reel
 "%~dp0spatial3d-cli.exe" --temps-reel %*
 if errorlevel 1 pause

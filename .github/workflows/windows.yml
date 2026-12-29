@@ -1,4 +1,4 @@
-# Compile Spatial3D pour Windows à chaque push (sans FFmpeg : moteur temps réel seul) et publie un zip prêt à l'emploi
+# Compile Spatial3D pour Windows à chaque push et publie un zip prêt à l'emploi
 # et un installateur Spatial3D-x.y.z-Setup.exe (onglet Actions > dernière exécution > Artifacts)
 name: Windows
 
@@ -17,15 +17,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: libmysofa (HRTF mesurées)
-        run: vcpkg install libmysofa:x64-windows
+      - name: Tests Rust
+        working-directory: rust
+        run: cargo test --workspace --release
 
       - name: Configuration
         shell: pwsh
-        run: >
-          cmake -S . -B build -A x64
-          -DS3D_WITH_MYSOFA=ON
-          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+        run: cmake -S . -B build -A x64
 
       - name: Compilation
         run: cmake --build build --config Release
@@ -39,8 +37,6 @@ jobs:
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item build/Release/Spatial3D.exe, build/Release/spatial3d-cli.exe dist/
           Copy-Item build/Release/*.dll dist/ -ErrorAction SilentlyContinue
-          Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows" -Recurse -Filter *.sofa |
-            Copy-Item -Destination dist/
           Copy-Item README.md, Spatial3D-temps-reel.bat dist/
           "Taille du paquet : {0:N1} Mo" -f ((Get-ChildItem dist -Recurse | Measure-Object Length -Sum).Sum / 1MB)
 
@@ -55,8 +51,6 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y | Out-Null }
           if (-not (Test-Path $iscc)) { throw 'Inno Setup introuvable' }
-          $e = $null; [void][Management.Automation.Language.Parser]::ParseFile("$PWD/installer/vbcable.ps1", [ref]$null, [ref]$e)
-          if ($e) { $e | ForEach-Object { Write-Output "::error file=vbcable.ps1::$($_.Message)" }; exit 1 }
           $v = (Select-String -Path CMakeLists.txt -Pattern 'project\(Spatial3D VERSION ([0-9.]+)').Matches[0].Groups[1].Value
           & $iscc "/DAppVersion=$v" "/DSourceDir=..\dist" installer/Spatial3D.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC : code $LASTEXITCODE" }
@@ -95,14 +89,15 @@ jobs:
             installer-out/Spatial3D-${{ steps.ver.outputs.version }}-Setup.exe
             Spatial3D-v${{ steps.ver.outputs.version }}-win64.zip
           body: |
-            Spatial3D pour Windows 10/11 (64 bits) - BJMPC Informatique.
+            Spatial3D pour Windows 10 version 2004 ou plus récent, et Windows 11 (64 bits) - BJMPC Informatique.
 
             **Installation** : téléchargez `Spatial3D-${{ steps.ver.outputs.version }}-Setup.exe` et lancez-le.
-            Aucun droit administrateur pour Spatial3D ; il propose d'installer VB-Cable s'il manque (autorisation
-            administrateur, puis redémarrage). Une version déjà installée est mise à jour, réglages conservés.
-            Désinstallation depuis Paramètres > Applications (la sortie audio normale est remise).
+            Aucun droit administrateur. Aucun câble virtuel n'est demandé. Une version déjà installée est mise à jour, réglages conservés.
+            Désinstallation depuis Paramètres > Applications (le volume des autres applications est rétabli).
 
             L'installateur n'est pas signé : si Windows SmartScreen affiche « Éditeur inconnu », cliquez sur
             « Informations complémentaires » puis « Exécuter quand même ».
 
-            Version portable : décompressez le zip et lancez `Spatial3D.exe` (VB-Cable à installer soi-même).
+            Version portable : décompressez le zip et lancez `Spatial3D.exe`.
+
+            Le temps réel capture le son des autres applications. Cette capture est stéréo : Windows a déjà mélangé chaque application, donc les positions 5.1 et 7.1 d'un jeu ou d'un film ne sont pas conservées.

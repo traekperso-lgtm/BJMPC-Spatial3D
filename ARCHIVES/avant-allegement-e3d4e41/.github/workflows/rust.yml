@@ -1,0 +1,16 @@
+name: Rust
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tests du cœur
+        working-directory: rust
+        run: cargo test --workspace --release

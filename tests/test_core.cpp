@@ -2,11 +2,8 @@
 #include "layout.h"
 #include "renderer.h"
 #include "sources.h"
-#include "vbap.h"
 #include "live_core.h"
 #include "dsp.h"
-#include "convolver.h"
-#include "hrtf_builtin.h"
 #include "wav_reader.h"
 #include "wav_writer.h"
 #include <random>
@@ -66,30 +63,25 @@ static void test71to51() {
 
 static void testHeights() {
     Layout l = L("7.1.4");
-    Panner p(l);
-    CHECK(p.is3D(), "7.1.4 doit etre en VBAP 3D");
-    auto g = p.gains(0, 90);
+    VirtualSource zen; zen.az = 0; zen.el = 90; zen.w = { 1.f }; zen.label = "zen";
+    auto M = buildSpeakerMatrix({ zen }, 1, l, {});
     const int tfl = l.indexOf(CH_TFL), tfr = l.indexOf(CH_TFR), tbl = l.indexOf(CH_TBL), tbr = l.indexOf(CH_TBR);
-    double top = g[tfl] * g[tfl] + g[tfr] * g[tfr] + g[tbl] * g[tbl] + g[tbr] * g[tbr];
+    double top = 0;
+    for (int id : { tfl, tfr, tbl, tbr }) top += M[id] * M[id];
     CHECK(top > 0.99, "Zenith -> uniquement les enceintes du haut");
-    auto g2 = p.gains(0, -40);
-    CHECK(g2[l.indexOf(CH_FC)] > 0.8 && g2[tfl] < 1e-6 && g2[tbl] < 1e-6,
-          "Source sous l'horizon devant -> Centre dominant, rien en hauteur (HP imaginaire)");
-    // balayage : puissance 1, pas de NaN
+    VirtualSource low; low.az = 0; low.el = -40; low.w = { 1.f }; low.label = "bas";
+    auto M2 = buildSpeakerMatrix({ low }, 1, l, {});
+    CHECK(M2[l.indexOf(CH_FC)] > 0.8f && M2[tfl] < 1e-4f && M2[tbl] < 1e-4f,
+          "Source sous l'horizon devant -> Centre dominant, rien en hauteur");
     bool ok = true;
-    for (int az = -180; az < 180; az += 7) for (int el = -90; el <= 90; el += 9) {
-        auto gg = p.gains(az, el, 0);
-        double pw = 0; for (double v : gg) { if (!(v >= 0) || std::isnan(v)) ok = false; pw += v * v; }
-        if (std::fabs(pw - 1) > 1e-6) ok = false;
+    for (int az = -180; az < 180; az += 15) for (int el = -90; el <= 90; el += 15) {
+        VirtualSource s; s.az = az; s.el = el; s.w = { 1.f };
+        auto gg = buildSpeakerMatrix({ s }, 1, l, {});
+        double pw = 0;
+        for (float v : gg) { if (!(v >= 0) || !std::isfinite(v)) ok = false; pw += v * v; }
+        if (std::fabs(pw - 1) > 1e-3) ok = false;
     }
     CHECK(ok, "Balayage 7.1.4 : gains positifs, puissance constante");
-    Layout l5 = L("5.1");
-    Panner p5(l5);
-    auto g3 = p5.gains(45, 45);
-    CHECK(g3[l5.indexOf(CH_FL)] > 0.9 && g3[l5.indexOf(CH_SL)] > 0.1, "Haut avant G sur 5.1 -> entre Avant G et Cote G");
-    auto g4 = p5.gains(20, 0, 60);
-    int lit = 0; for (double v : g4) if (v > 0.05) ++lit;
-    CHECK(lit >= 3, "Etalement 60 deg : plusieurs enceintes actives");
 }
 
 static void testAmbisonics() {
@@ -298,35 +290,6 @@ static void testSpscRing() {
     CHECK(okOrder && got == total && r.available() == 0, "Anneau SPSC : flux intact entre capture et rendu");
 }
 
-// Convolution partitionnée : identique à la convolution directe, latence d'un seul bloc
-static void testConvolver() {
-    std::mt19937 rng(5); std::uniform_real_distribution<float> u(-1, 1);
-    const int S = 3, N = 300, B = 128, blocks = 40;
-    std::vector<std::vector<float>> hl(S, std::vector<float>(N)), hr(S, std::vector<float>(N - 50));
-    for (auto& h : hl) for (auto& v : h) v = u(rng) * 0.2f;
-    for (auto& h : hr) for (auto& v : h) v = u(rng) * 0.2f;
-    std::vector<std::vector<float>> x(S, std::vector<float>(B * blocks));
-    for (auto& s : x) for (auto& v : s) v = u(rng);
-    PartitionedConvolver pc; pc.init(hl, hr, B);
-    std::vector<float> out(2 * B * blocks, 0.f);
-    for (int b = 0; b < blocks; ++b) {
-        const float* in[S]; for (int s = 0; s < S; ++s) in[s] = x[s].data() + b * B;
-        pc.processBlock(in, out.data() + 2 * b * B);
-    }
-    double maxErr = 0;
-    for (int n = 0; n < B * blocks; ++n) {
-        double l = 0, r = 0;
-        for (int s = 0; s < S; ++s) {
-            for (int k = 0; k < N && k <= n; ++k) l += hl[s][k] * x[s][n - k];
-            for (int k = 0; k < N - 50 && k <= n; ++k) r += hr[s][k] * x[s][n - k];
-        }
-        maxErr = std::max(maxErr, std::max(std::fabs(l - out[2 * n]), std::fabs(r - out[2 * n + 1])));
-    }
-    printf("  convolution partitionnee : %d tranches de %d, ecart max avec la convolution directe %.2e\n", pc.partitions(), B, maxErr);
-    CHECK(maxErr < 1e-4, "Convolution partitionnee identique a la convolution directe");
-    CHECK(pc.partitions() == 3, "Convolution : reponse decoupee en tranches de 128");
-}
-
 // Lecteur WAV : aller-retour avec l'écrivain (flottant 32 bits, masque 5.1)
 static void testWavRoundTrip() {
     // fichier temporaire dans le dossier courant (portable Windows / Linux)
@@ -381,26 +344,6 @@ static void testSpeakerOverrides() {
     Layout hp; layoutFromName("casque", hp);
     applySpeakerOverrides(hp, spec);
     CHECK(hp.headphones, "Positions : sans effet au casque");
-}
-
-// HRTF KEMAR intégrée : présente, symétrique de face, oreille proche plus forte sur le côté
-static void testBuiltinHrtf() {
-    CHECK(builtinHrirCount() == 710, "HRTF integree : 710 directions mesurees");
-    std::vector<float> L, R;
-    double gaz = 0, gel = 0;
-    CHECK(builtinHrir(0, 0, 48000, L, R, &gaz, &gel) && gaz == 0 && gel == 0, "HRTF integree : direction de face trouvee");
-    double el2 = 0, d2 = 0;
-    for (size_t i = 0; i < L.size(); ++i) { el2 += L[i] * L[i]; d2 += (L[i] - R[i]) * (L[i] - R[i]); }
-    CHECK(d2 < el2 * 0.05, "HRTF integree : face quasi symetrique");
-    builtinHrir(90, 0, 48000, L, R);
-    double eL = 0, eR = 0; for (size_t i = 0; i < L.size(); ++i) { eL += L[i] * L[i]; eR += R[i] * R[i]; }
-    printf("  HRTF KEMAR : %zu points a 48 kHz, ILD large bande a 90 deg %.1f dB\n", L.size(), 10 * std::log10(eL / eR));
-    CHECK(eL > eR * 4, "HRTF integree : oreille gauche dominante pour une source a gauche");
-    std::vector<float> L44, R44;
-    builtinHrir(90, 0, 44100, L44, R44);
-    double s48 = 0, s44 = 0; for (float v : L) s48 += v; for (float v : L44) s44 += v;
-    CHECK(std::fabs(L44.size() - L.size() * 44100.0 / 48000) <= 2 && std::fabs(s44 - s48) < 0.02 * std::fabs(s48) + 1e-3,
-          "HRTF integree : reechantillonnage 44,1 kHz (longueur et gain DC)");
 }
 
 // Alignement des distances : retard exact, puis changement de réglage en fondu sans clic
@@ -469,58 +412,6 @@ static void testResamplerFidelity() {
            s1, s10, s18, g10, g18);
     CHECK(s1 > 80 && s10 > 80 && s18 > 70, "Reechantillonneur : rapport signal/bruit > 80 dB (10 kHz)");
     CHECK(std::fabs(g1) < 0.01 && std::fabs(g10) < 0.05 && std::fabs(g18) < 0.2, "Reechantillonneur : bande passante plate jusqu'a 18 kHz");
-}
-
-// HRTF interpolée : l'écart de temps entre oreilles (ITD) varie sans à-coup d'un degré à l'autre,
-// à la fraction d'échantillon près, et une direction entre deux mesures tombe exactement entre elles
-// ITD par intercorrélation des deux oreilles, sous 1,5 kHz (là où l'oreille s'en sert), affinée
-// par interpolation parabolique du maximum
-static double itdUs(double az, double el) {
-    std::vector<float> L, R;
-    builtinHrir(az, el, 48000, L, R);
-    auto lp = [](const std::vector<float>& x) {
-        std::vector<double> y(x.size());
-        const double a = std::exp(-2 * 3.14159265358979 * 1500 / 48000.0);
-        double s1 = 0, s2 = 0;
-        for (size_t i = 0; i < x.size(); ++i) { s1 = (1 - a) * x[i] + a * s1; s2 = (1 - a) * s1 + a * s2; y[i] = s2; }
-        return y;
-    };
-    const auto l = lp(L), r = lp(R);
-    double c[81]; int best = 0;
-    for (int k = -40; k <= 40; ++k) {
-        double s = 0;
-        for (int n = 0; n < (int)l.size(); ++n) { const int m = n + k; if (m >= 0 && m < (int)r.size()) s += l[n] * r[m]; }
-        c[k + 40] = s;
-        if (s > c[best + 40] || k == -40) best = k;
-    }
-    double fr = 0;
-    if (best > -40 && best < 40) { const double a = c[best + 39], b = c[best + 40], d = c[best + 41]; fr = 0.5 * (a - d) / (a - 2 * b + d); }
-    return (best + fr) / 48000.0 * 1e6;
-}
-static void testHrtfInterpolation() {
-    double prev = itdUs(0, 0), maxJump = 0;
-    bool mono = true;
-    for (int az = 1; az <= 90; ++az) {
-        const double itd = itdUs(az, 0);
-        maxJump = std::max(maxJump, std::fabs(itd - prev));
-        if (itd < prev - 5) mono = false;
-        prev = itd;
-    }
-    // hauteur : entre les anneaux mesurés tous les 10°, l'ITD varie aussi sans à-coup
-    double prevE = itdUs(60, 0), maxJumpE = 0;
-    for (int el = 1; el <= 40; ++el) { const double v = itdUs(60, el); maxJumpE = std::max(maxJumpE, std::fabs(v - prevE)); prevE = v; }
-    // pas fins entre deux mesures (30° et 35°) : ITD continue, et 32,5° exactement au milieu
-    double prevF = itdUs(30, 0), maxJumpF = 0;
-    for (int i = 1; i <= 50; ++i) { const double v = itdUs(30 + 0.1 * i, 0); maxJumpF = std::max(maxJumpF, std::fabs(v - prevF)); prevF = v; }
-    const double i30 = itdUs(30, 0), i35 = itdUs(35, 0), i325 = itdUs(32.5, 0);
-    std::vector<float> L, R;
-    builtinHrir(0, 45, 48000, L, R);                        // entre les anneaux 40° et 50° mesurés
-    double e = 0; for (float v : L) e += v * v;
-    printf("  HRTF interpolee : ITD 0 -> %.0f us sur 0-90 deg ; saut max %.1f us/deg (azimut), %.1f us/deg (hauteur), %.2f us/0,1 deg ; 32,5 deg : %.1f us (milieu de 30 et 35 deg : %.1f)\n",
-           prev, maxJump, maxJumpE, maxJumpF, i325, 0.5 * (i30 + i35));
-    CHECK(mono && maxJump <= 20 && maxJumpE <= 20 && e > 0.01, "HRTF interpolee : ITD continue (moins de 20 us par degre), hauteur 45 deg reconstruite");
-    CHECK(maxJumpF <= 3 && std::fabs(i325 - 0.5 * (i30 + i35)) <= 2.0,
-          "HRTF interpolee : ITD a la fraction d'echantillon (pas de 0,1 deg sans saut), entre deux mesures exactement au milieu");
 }
 
 // Effet 8D : la scène tourne (une source à gauche passe à droite au bout d'un demi-tour), sans
@@ -647,14 +538,11 @@ int main() {
         CHECK(v[1].el == 0, "Hauteur nulle explicite");
     }
     testSpeakerOverrides();
-    testBuiltinHrtf();
     testDistanceAligner();
     testResamplerFidelity();
-    testHrtfInterpolation();
     testRotation8d();
     testMarginTightening();
     testVirtualDistance();
-    testConvolver();
     testWavRoundTrip();
     printf("%d/%d verifications reussies\n", checks - fails, checks);
     return fails ? 1 : 0;

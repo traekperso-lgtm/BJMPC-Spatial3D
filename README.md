@@ -1,21 +1,19 @@
 # Spatial3D — spatialisation 3D pour Windows
 
-**BJMPC Informatique** · v0.8.2 · C++17
+**BJMPC Informatique** · v0.9.0 · Windows
 
-Spatial3D regarde comment le PC est équipé (casque, stéréo, 5.1, 7.1, 7.1.4…) et place chaque son de
-Windows au meilleur endroit possible sur **ce** matériel, en temps réel. Le moteur est conçu pour être
-**le plus léger possible, avec la plus faible latence**, sans rien céder sur la fidélité : aucune
-dépendance lourde (plus de FFmpeg), fils audio sans verrou ni allocation, convolution HRTF partitionnée
-et périodes WASAPI minimales.
+Spatial3D regarde comment le PC est équipé (casque, stéréo, 5.1, 7.1, 7.1.4…) et place le son au
+meilleur endroit possible sur **ce** matériel. Le moteur de spatialisation et la chaîne WASAPI sont
+en Rust. L’interface Windows existante reste l’hôte. Aucun câble virtuel n’est demandé.
 
 ## L'application
 
 Lancez **Spatial3D** (Bureau ou menu Démarrer). **Une seule fenêtre**, sans onglets :
 
-- **À gauche** : le bouton « Activer le son 3D » (tout le son de Windows passe par Spatial3D via
-  VB-Cable), la sortie audio et la disposition (automatique, casque, 5.1…), un état condensé
+- **À gauche** : le bouton « Activer le son 3D » (Spatial3D capture le son des autres applications
+  et le rejoue spatialisé), la sortie audio et la disposition (automatique, casque, 5.1…), un état condensé
   (latence, volume, coupures, mode WASAPI — le détail dans les infobulles) et des **Options**
-  repliées : WASAPI (latence minimale, sortie exclusive, bascule de la sortie Windows), démarrage.
+  repliées : WASAPI (latence minimale, sortie exclusive), démarrage.
 - **À droite** : la **scène** vue de dessus, à l'échelle (anneaux de 1 à 4 m), avec les VU-mètres.
   - **Enceintes** : glissez-en une en **angle et en distance** pour la placer comme dans votre
     pièce ; les distances sont **compensées comme sur un ampli home-cinéma** (retard + niveau).
@@ -36,22 +34,21 @@ Lancez **Spatial3D** (Bureau ou menu Démarrer). **Une seule fenêtre**, sans on
 
 Tout le reste est réglé pour la fidélité, sans curseur : image nette (aucun étalement), pièce
 virtuelle automatique au casque seulement, marge apprise toute seule, volume réglé dans Windows et
-synchronisé avec la carte. Pour le rendu de fichiers WAV en ligne de commande, `--etalement`,
-`--piece` et `--sofa` restent disponibles.
+lu sur la vraie sortie. Le rendu casque utilise la HRTF KEMAR intégrée au cœur Rust.
 
 Pour lire un film ou une musique, utilisez votre lecteur habituel (par exemple BJMPC Player) :
 Spatial3D spatialise tout ce que joue Windows.
 
 Fermer la fenêtre la réduit dans la **zone de notification** (icône près de l'horloge : clic pour
-rouvrir, clic droit pour activer/arrêter le son 3D ou quitter). **Quitter remet toujours la vraie
-carte son en sortie par défaut.**
+rouvrir, clic droit pour activer/arrêter le son 3D ou quitter). **Quitter rétablit le son direct
+des autres applications. La sortie par défaut de Windows n’est pas changée.**
 
 La ligne de commande reste disponible : `spatial3d-cli` (voir plus bas).
 
 ## Comment il décide du placement
 
-1. **Lecture de l'entrée** : nombre de canaux et *disposition déclarée* (format 7.1 de VB-Cable, ou
-   masque de canaux d'un fichier WAV). Chaque canal devient une **source virtuelle**
+1. **Lecture de l'entrée** : en temps réel, une stéréo (gauche et droite), parce que Windows a déjà
+   mélangé chaque application. Pour un fichier WAV, le masque de canaux du fichier. Chaque canal devient une **source virtuelle**
    placée à sa position normalisée (ITU-R BS.775 / BS.2051) : avant ±30°, surround 5.1 à ±110°,
    côtés 7.1 à ±90°, arrières à ±135°, hauteurs à 45° d'élévation…
 2. **Lecture de la configuration Windows** (WASAPI) : périphérique par défaut, type (casque, enceintes,
@@ -69,14 +66,9 @@ La ligne de commande reste disponible : `spatial3d-cli` (voir plus bas).
      coordonnées barycentriques, après avoir été recalées **à la fraction d'échantillon** sur leur
      début (sinc fenêtrée) : l'écart de temps entre oreilles (ITD) varie de façon continue, sans
      palier de 21 µs (au plus 1 µs par pas de 0,1°, 32,5° tombe à 0,3 µs du milieu de 30° et 35°),
-     et un haut-parleur virtuel ou une réflexion tombe exactement à l'angle voulu. Un fichier `.sofa` d'une autre tête
-     peut la remplacer (version compilée avec libmysofa). À chaque haut-parleur virtuel s'ajoutent les
-     **réflexions précoces d'un salon** (murs, sol, plafond, méthode des sources images, chacune avec
-     sa propre direction HRTF), puis une réverbération FDN discrète : le son sort de la tête au lieu
-     de rester « dans le crâne ». Le tout est appliqué par **convolution partitionnée uniforme** (blocs
-     de 128 échantillons : 2,7 ms de latence ; deux sources par FFT directe, les deux oreilles dans une
-     seule FFT inverse, calcul vectorisé : environ 1 % d'un cœur pour du 7.1 au casque, pièce comprise,
-     2,5 fois moins qu'en 0.7). Les 710 réponses restent en 16 bits dans l'exécutable, lues à la demande.
+     et un haut-parleur virtuel ou une réflexion tombe exactement à l'angle voulu. Le rendu actif
+     utilise cette KEMAR, dans le cœur Rust. La pièce virtuelle (réflexions et réverbération) reste
+     dans l'hôte, au casque seulement.
    - **LFE** → caisson s'il existe, sinon avant gauche/droite à −6 dB.
 4. **Sécurité** : limiteur crête en sortie (pas de saturation quand on replie 12 canaux sur 2).
 
@@ -86,35 +78,39 @@ sont décodés sur 12 directions uniformes (icosaèdre, pondération max-rE), el
 ou HRTF : c'est la méthode **AllRAD**, qui marche sur n'importe quelle disposition, même irrégulière.
 En ligne de commande, forcez l'interprétation AmbiX d'un WAV 4 ou 9 canaux avec `--ambisonique`.
 
-## Mode temps réel (tout le son de Windows)
+## Mode temps réel
 
 ```
-Applis / jeux ──7.1──▶ CABLE Input ──▶ CABLE Output ──▶ Spatial3D ──▶ vraie sortie
-(sortie par défaut)    (VB-Cable)                       VBAP / HRTF   (casque, 5.1, 7.1…)
+Autres applications ──▶ capture Windows (stéréo) ──▶ Spatial3D ──▶ vraie sortie
+                         son direct baissé            VBAP / HRTF    (casque, enceintes)
 ```
 
-Windows mélange le son de toutes les applis au format de la sortie *avant* qu'on puisse le récupérer :
-au casque, il ne reste que de la stéréo, sans position. Spatial3D règle donc **VB-Cable en 7.1**
-et en fait la sortie par défaut : les jeux et films y envoient du vrai 7.1, que Spatial3D capte et
-spatialise vers la vraie carte son.
+Windows 10 version 2004 ou plus récent permet de capturer le son des **autres** applications, sans
+reprendre la sortie de Spatial3D. Pendant ce temps, Spatial3D baisse le volume de session de ces
+applications, pour que seul le son spatialisé sorte des haut-parleurs, puis le rétablit à l’arrêt.
+**La sortie par défaut de Windows n’est pas changée.** Rien d’autre ne s’installe.
+
+**Limite :** cette capture est **stéréo**. Windows a déjà mélangé chaque application avant que
+Spatial3D puisse la lire. Les positions 5.1 et 7.1 d’un jeu ou d’un film ne sont donc pas conservées
+en temps réel. Un mode multicanal sans ce mélange n’existe pas dans Windows pour une application
+ordinaire. Les fichiers WAV 5.1, 7.1 et 7.1.4 restent spatialisables en ligne de commande.
 
 Au lancement (bouton « Activer le son 3D », ou `spatial3d-cli --temps-reel`) :
-1. VB-Cable est passé en 7.1 si besoin (une autorisation administrateur peut être demandée la 1re fois) ;
-2. la sortie actuelle est mémorisée comme « vraie sortie », VB-Cable devient la sortie par défaut ;
-3. le son est capté, spatialisé et envoyé à la vraie sortie ;
-4. **fermer la fenêtre (ou Ctrl+C) remet la vraie sortie par défaut.** Après un plantage :
+1. Spatial3D choisit la vraie sortie (casque ou enceintes) et n’y touche pas comme périphérique par défaut ;
+2. il capture la stéréo des autres applications et baisse leur son direct ;
+3. le son est spatialisé et envoyé à la vraie sortie ;
+4. **fermer la fenêtre (ou Ctrl+C) rétablit le volume des autres applications.** Après un plantage :
    menu Démarrer > Spatial3D > *Spatial3D - retablir le son* (`spatial3d-cli --restaurer`), ou
-   Réglages > « Rétablir le son normal ».
+   Options > « Rétablir le son normal ».
 
 La ligne d'état affiche la marge de sécurité, le point bas du tampon, la dérive d'horloge estimée,
-la fréquence réellement reçue de VB-Cable et les coupures :
+la fréquence reçue et les coupures :
 
 ```
-  En direct | marge  20 ms (mini 18.7) | derive  +42 ppm | entree 48002 Hz | coupures 1 | pertes VB-Cable 0
+  En direct | marge  20 ms (mini 18.7) | derive  +42 ppm | entree 48002 Hz | coupures 1 | pertes capture 0
 ```
 
-VB-Cable livre le son par paquets irréguliers, et deux cartes son n'ont jamais exactement la même
-horloge. Ce que fait Spatial3D pour éviter les pops :
+La capture et la carte de sortie n'ont pas exactement la même horloge. Ce que fait Spatial3D pour éviter les pops :
 
 - **rééchantillonnage continu** piloté par un régulateur PI qui vise le *point bas* du tampon (pas sa
   moyenne) ; correction plafonnée à ±0,2 % (inaudible). Le rééchantillonneur est un **sinc fenêtré
@@ -128,18 +124,14 @@ horloge. Ce que fait Spatial3D pour éviter les pops :
   2 minutes (hors démarrage) font repasser Spatial3D en périodes de 10 ms, mémorisées et signalées
   dans la fenêtre (recochez « Latence minimale » pour réessayer) ;
 - **origine des coupures affichée** : « Coupures » détaille *sortie* (tampon de Spatial3D vidé) et
-  *VB-Cable* (son perdu avant Spatial3D), avec le conseil qui correspond (marge, latence de VB-Cable,
-  pilote qui monopolise le processeur) ;
+  *capture* (son perdu avant Spatial3D) ;
 - **processus protégé** : priorité « au-dessus de la normale » et exclusion de l'économie d'énergie
   de Windows 11 (EcoQoS), qui bride les applications réduites ou en arrière-plan et provoque des
   craquements ;
 - **fondus de 2 ms** à chaque discontinuité : si le tampon se vide, le son s'éteint en douceur puis
   revient en fondu ; s'il déborde (après une pause ou une sortie de veille), fondu enchaîné ;
-- **volume synchronisé avec la vraie carte** : VB-Cable ignore le curseur de volume et le bouton
-  sourdine de *CABLE Input*. Spatial3D recopie curseur et sourdine sur la sortie réelle **dans les deux
-  sens** (barre des tâches, touches du clavier, panneau de la carte) : même position, même sourdine,
-  et c'est la carte qui règle le volume, comme sans Spatial3D. En exclusif sur une carte sans volume
-  matériel, Spatial3D l'applique lui-même avec une rampe sans clic (option dans Réglages) ;
+- **volume de la vraie sortie** : en mode partagé, Windows applique déjà le curseur et la sourdine
+  de la carte. En exclusif sur une carte sans volume matériel, Spatial3D l'applique lui-même ;
 - **limiteur à anticipation** (1,5 ms) : le gain baisse *avant* une crête, sans saut ;
 - **transfert capture → rendu sans verrou** (anneau à un producteur et un consommateur) et **aucune
   allocation** dans les fils audio ; dénormaux désactivés (FTZ/DAZ) pour éviter les pics de calcul ;
@@ -160,25 +152,17 @@ La ligne « Latence estimée » additionne période de capture + marge + traitem
 tampon de sortie ; survolez-la pour le détail. En exclusif, Spatial3D
 disparaît aussi du mélangeur de volume de Windows et les autres sons de cette carte se taisent.
 
-La ligne « Pertes VB-Cable » compte les trous signalés par Windows *avant* Spatial3D : si elle monte,
-c'est VB-Cable qui décroche (augmentez sa latence dans son panneau, *VB-Audio Virtual Cable Control
-Panel*). Simulations : 10 min, paquets de 0 à 40 ms et dérive de 150 ppm → 1 coupure au démarrage puis
-aucune ; calages et afflux provoqués → coupures et sauts sans aucun clic.
+Les pertes de capture comptent les trous signalés par Windows *avant* Spatial3D.
 
 Options : `--vers "Realtek"` (choisir la vraie sortie, mémorisée), `--latence 40` (marge de départ plus
-grande, 12 ms minimum), `--sortie casque`, `--garder-sortie` (ne pas toucher à la sortie par défaut),
-`--peripheriques` (liste des périphériques), `--exclusif` (sortie WASAPI exclusive),
-`--latence-standard` (périodes WASAPI de 10 ms).
+grande, 12 ms minimum), `--sortie casque`, `--peripheriques` (liste des périphériques),
+`--exclusif` (sortie WASAPI exclusive), `--latence-standard` (périodes WASAPI de 10 ms).
 
 Bon à savoir :
-- Latence de bout en bout typique : ≈ 15–25 ms avec un pilote compatible faible latence (affichée en
-  direct), ≈ 30–40 ms en périodes standard. VB-Cable ajoute sa propre latence interne, réglable dans
-  son panneau.
-- Les applis classiques sortent au plus du **7.1** : les hauteurs (7.1.4) ne sont pas transmises
-  par VB-Cable. Elles restent disponibles pour un rendu de fichier WAV en ligne de commande.
-- La plupart des applis suivent le changement de sortie par défaut ; sinon, relancez-les.
-- Si VB-Cable refuse le réglage automatique : Panneau de configuration > Son > *CABLE Input* >
-  Configurer > 7.1, puis onglet Enregistrement > *CABLE Output* > Propriétés > Avancé > 8 canaux.
+- Prérequis : Windows 10 version 2004 ou plus récent, ou Windows 11.
+- La capture temps réel est stéréo. Les hauteurs 7.1.4 restent disponibles pour un rendu de fichier WAV.
+- Si une ancienne installation avait mis un câble virtuel en sortie par défaut, Spatial3D remet la
+  vraie carte au démarrage du son 3D. Il ne choisit jamais un câble comme sortie.
 
 ## Ligne de commande (`spatial3d-cli`)
 
@@ -191,10 +175,8 @@ spatial3d-cli <fichier.wav> [options]
   --sortie <disposition>  auto (defaut), casque, 2.0, 2.1, 3.0, quad, 5.0, 5.1, 7.1,
                           5.1.2, 5.1.4, 7.1.2, 7.1.4
   --wav <fichier.wav>     rendu dans un fichier au lieu de la lecture
-  --etalement <degres>    elargit chaque source (0-90)
   --piece <0..1>          piece virtuelle au casque (defaut 0.15)
   --8d                    casque : effet 8D, la scene tourne autour de la tete (un tour en 10 s)
-  --sofa <fichier.sofa>   HRTF mesuree pour le casque
   --ambisonique           force l'interpretation AmbiX
   --volume <dB>           gain general
   --info                  analyse + plan de placement, sans jouer
@@ -205,7 +187,7 @@ Exemples :
 
 ```
 spatial3d-cli concert.wav --info
-spatial3d-cli film_71.wav --sortie casque --sofa default.sofa
+spatial3d-cli film_71.wav --sortie casque
 spatial3d-cli film_714.wav --sortie 5.1 --wav film_51.wav
 spatial3d-cli ambix.wav --ambisonique --sortie casque
 spatial3d-cli --temps-reel                 (son de Windows en direct, sans interface)
@@ -218,12 +200,14 @@ Dans les [Releases](https://github.com/traekperso-lgtm/BJMPC-Spatial3D/releases)
 
 - installation dans `%LOCALAPPDATA%\Spatial3D`, sans droits administrateur ; raccourcis Bureau et menu
   Démarrer (*Spatial3D*, *Spatial3D - retablir le son*) ;
-- **VB-Cable** proposé s'il manque : téléchargé chez VB-Audio et installé (autorisation administrateur,
-  puis redémarrage de l'ordinateur) ;
-- **mise à jour** : relancez simplement le nouvel installateur. Spatial3D ouvert est arrêté, la sortie
-  audio normale est remise, les réglages (positions d'enceintes, options) sont conservés ;
-- **désinstallation** depuis Paramètres > Applications : Spatial3D est arrêté, la sortie audio normale
-  remise et le démarrage avec Windows retiré.
+- aucun câble virtuel, aucun redémarrage, aucun droit administrateur ;
+- **mise à jour** : relancez simplement le nouvel installateur. Spatial3D ouvert est arrêté, le volume
+  des autres applications est rétabli, les réglages (positions d'enceintes, options) sont conservés ;
+- **désinstallation** depuis Paramètres > Applications : Spatial3D est arrêté, le volume des autres
+  applications rétabli et le démarrage avec Windows retiré.
+
+Tant que la version n’est pas publiée dans les Releases, l’exécutable se télécharge dans l’onglet
+**Actions** du dépôt, exécution de la branche, artefacts `Spatial3D-Setup` et `Spatial3D-win64`.
 
 L'installateur n'est pas signé : si SmartScreen affiche « Éditeur inconnu », cliquez sur
 « Informations complémentaires » puis « Exécuter quand même ».
@@ -231,10 +215,10 @@ L'installateur n'est pas signé : si SmartScreen affiche « Éditeur inconnu »,
 ## Compiler
 
 ### Le plus simple : GitHub Actions
-Poussez le dossier dans un dépôt GitHub : le workflow `.github/workflows/windows.yml` compile l'exe
-(avec HRTF SOFA), lance les tests et publie un zip `Spatial3D-win64` (exe + fichiers `.sofa`) et
-l'installateur `Spatial3D-Setup` (Inno Setup, `installer/Spatial3D.iss`) dans l'onglet **Actions** ;
-chaque nouvelle version crée aussi une *Release* avec les deux.
+Le workflow `.github/workflows/windows.yml` lance les tests Rust, compile `Spatial3D.exe` et
+`spatial3d-cli.exe`, lance les tests de l’hôte, et publie le zip `Spatial3D-win64` ainsi que
+l’installateur `Spatial3D-Setup` dans l’onglet **Actions**. Une nouvelle version sur `main` crée
+aussi une Release.
 
 ### En local : double-clic sur `build-windows.bat`
 Le script fait tout, sans rien installer à la main :
@@ -242,31 +226,20 @@ Le script fait tout, sans rien installer à la main :
 1. installe **CMake** et les **outils de compilation C++ Microsoft** s'ils manquent (via `winget`,
    environ 3 Go, Windows demande une fois l'autorisation administrateur) ;
 2. compile et lance les tests ;
-3. propose d'installer **VB-Cable** pour le mode temps réel (Windows demande d'accepter le pilote,
-   puis il faut **redémarrer**) ;
-4. installe le programme dans `%LOCALAPPDATA%\Spatial3D` et crée les raccourcis **Spatial3D**
-   (Bureau, menu Démarrer). Une version déjà ouverte est fermée puis la sortie audio normale est
-   remise ; les anciennes DLL FFmpeg et l'ancien raccourci *Envoyer vers* sont supprimés.
+3. installe le programme dans `%LOCALAPPDATA%\Spatial3D` et crée les raccourcis **Spatial3D**
+   (Bureau, menu Démarrer). Une version déjà ouverte est fermée et le volume des autres
+   applications est rétabli ; les anciennes DLL FFmpeg et l'ancien raccourci *Envoyer vers* sont supprimés.
 
 Ensuite : lancez Spatial3D depuis le Bureau. Relancer le script met à jour l'installation.
 
 > Si le dossier vient d'un zip téléchargé, faites d'abord **clic droit sur le zip > Propriétés >
 > Débloquer**, sinon Windows SmartScreen bloque le `.bat`.
-> Prérequis : Windows 10 (1809+) ou 11 avec `winget` (« Programme d'installation d'application »
-> du Microsoft Store, présent par défaut sur Windows 11).
+> Prérequis : Windows 10 version 2004 ou plus récent, ou Windows 11, avec `winget`.
 
-HRTF SOFA en local : `vcpkg install libmysofa:x64-windows` puis
-`build-windows.bat -DS3D_WITH_MYSOFA=ON -DCMAKE_TOOLCHAIN_FILE=C:\vcpkg\scripts\buildsystems\vcpkg.cmake`
-(le zip produit par GitHub Actions inclut déjà le support SOFA).
-
-Sous Linux (développement du moteur, rendu `--wav` uniquement) :
-`cmake -S . -B build && cmake --build build && ./build/s3d_tests`
-
-Cœur Rust (spatialisation 3D temps réel, portable) : voir [`rust/README.md`](rust/README.md).
-`cd rust && cargo test --workspace --release`. L’application Windows appelle ce crate pour le
-rendu normal (casque KEMAR et enceintes VBAP). SOFA, effet 8D et étalement restent en C++.
-La CLI Rust (`spatial3d-cli` du workspace) lit le WAV dans son format natif, conserve la
-fréquence source, puis spatialise (casque, stéréo, layouts nommés ou `--enceintes`).
+Cœur Rust : voir [`rust/README.md`](rust/README.md).
+`cd rust && cargo test --workspace --release`. L’application Windows n’utilise plus que ce
+moteur pour le casque, les enceintes et l’effet 8D. La chaîne WASAPI est le crate
+`spatial3d-wasapi`. L’ancien double moteur C++ est dans [`ARCHIVES/`](ARCHIVES/LISEZMOI.md).
 
 ## Architecture
 
@@ -278,13 +251,14 @@ fréquence source, puis spatialise (casque, stéréo, layouts nommés ou `--ence
 | `src/wav_reader.*` / `wav_writer.*` | Lecture et écriture WAV (PCM/flottant, EXTENSIBLE) pour la ligne de commande |
 | `src/layout.*` | Dispositions (masques identiques à `SPEAKER_*` de Windows) et positions normalisées |
 | `src/sources.*` | Sources virtuelles : 1 par canal, ou décodage Ambisonique |
-| `src/vbap.*` | VBAP 2D/3D, enveloppe convexe, enceintes imaginaires, étalement MDAP |
-| `src/renderer.*` | Rendu enceintes (matrice de gains) et casque (HRTF mesurée + réflexions précoces) |
-| `src/hrtf_builtin.*` | HRTF KEMAR intégrée (`res/hrtf_kemar_48k.bin`, fabriquée par `tools/make_hrtf.py`) |
-| `src/convolver.*` | FFT et convolution partitionnée uniforme (overlap-save, bloc de 128, deux sources par FFT) |
+| `src/renderer.*` | Hôte du rendu : mixage des sources, LFE, pièce, appel du cœur Rust |
 | `src/dsp.*` | Pièce virtuelle FDN, limiteur à anticipation, FTZ/DAZ |
-| `src/wasapi_output.*` | Périphériques Windows, lecture et capture WASAPI (IAudioClient3 faible latence, exclusif), réglage 7.1 et sortie par défaut (IPolicyConfig) |
-| `src/live.*` | Mode temps réel : VB-Cable → moteur → vraie sortie, restauration à la fermeture |
+| `rust/spatial3d-core` | Seul moteur de spatialisation : HRTF KEMAR, VBAP, Ambisonique, 8D |
+| `ARCHIVES/` | Version complète d’avant l’allègement |
+| `src/wasapi_output.*` | Pont C++ vers la chaîne WASAPI Rust : périphériques, lecture, volume |
+| `src/direct_capture.*` | Pont C++ : capture stéréo des autres applications, volumes baissés puis rétablis |
+| `rust/spatial3d-wasapi` | WASAPI en Rust : périphériques, lecture, capture, volume |
+| `src/live.*` | Mode temps réel : capture des autres applications → moteur → vraie sortie |
 | `src/live_core.*` | Anneau SPSC, rééchantillonneur sinc polyphase, régulateur de dérive d'horloge (portable, testé) |
 | `tests/test_core.cpp` | 82 vérifications (effet 8D, plancher de marge, HRTF interpolée à la fraction d'échantillon, marge qui se resserre, distance au casque, HRTF, distances, fidélité du rééchantillonneur, positions d’enceintes, identités, downmix, hauteurs, Ambisonique, ITD/ILD, dérive, limiteur, absence de clics, anneau, convolution, WAV) |
 
@@ -295,13 +269,13 @@ fréquence source, puis spatialise (casque, stéréo, layouts nommés ou `--ence
   En mode casque, **désactivez Windows Sonic / Dolby Atmos for Headphones** pour éviter un double traitement.
 - **Dolby Atmos / DTS:X** : les applis ne transmettent que le « lit » 7.1 ; les objets (et leurs
   métadonnées de position) ne sont pas accessibles sans licence Dolby/DTS.
-- Mode SOFA : latence d'un bloc (2,7 ms à 48 kHz).
+- **Temps réel stéréo** : sans changer la sortie de Windows, on ne récupère que le mélange déjà
+  fait par Windows. Les positions 5.1 et 7.1 d’un jeu ne sont pas séparables dans ce mode.
 
 ## Pistes pour la suite
 
 - Calibration : angles et distances réels des enceintes (retards et niveaux)
 - Suivi de tête (webcam ou capteur) pour le casque
-- Pilote de carte son virtuelle maison (sans VB-Cable, jusqu'au 7.1.4) — nécessite une signature Microsoft
 
 ## Crédits
 

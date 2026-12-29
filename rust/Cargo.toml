@@ -1,5 +1,5 @@
 [workspace]
-members = ["spatial3d-core", "spatial3d-cli"]
+members = ["spatial3d-core", "spatial3d-cli", "spatial3d-wasapi"]
 resolver = "2"
 
 [profile.release]
