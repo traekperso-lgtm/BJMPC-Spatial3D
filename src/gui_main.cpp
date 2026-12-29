@@ -1,5 +1,6 @@
 // Spatial3D — application graphique Windows (Dear ImGui + Direct3D 11)
 #include "engine.h"
+#include "direct_capture.h"
 #include "renderer.h"
 #include "ui.h"
 
@@ -234,11 +235,14 @@ void applyActions(const UiActions& a) {
     }
     if (a.restoreSound) {
         stopLive();
+        restoreHushedSessions(appDataDir() + L"\\sessions-sans-cable.txt");
         std::string err;
-        const std::wstring id = !g_m.settings.outputId.empty() ? g_m.settings.outputId : loadSavedOutput();
-        if (!id.empty()) setDefaultEndpoint(id, err);
+        Endpoint cur;
+        if (getEndpoint(L"", false, cur, err) && cur.isVbCable()) {
+            const std::wstring id = !g_m.settings.outputId.empty() ? g_m.settings.outputId : loadSavedOutput();
+            if (!id.empty()) setDefaultEndpoint(id, err);
+        }
     }
-    if (a.openVbCableSite) ShellExecuteW(nullptr, L"open", L"https://vb-audio.com/Cable/", nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -248,9 +252,9 @@ void refreshDevices() {
     std::vector<Endpoint> v; std::string err;
     listEndpoints(false, v, err);
     g_m.outputs.clear();
-    g_m.vbCableInstalled = false;
+    g_m.loopbackAvailable = processLoopbackAvailable();
     for (auto& e : v) {
-        if (e.isVbCable()) { g_m.vbCableInstalled = true; continue; }
+        if (e.isVbCable()) continue;
         UiDevice d;
         d.name = e.name; d.id = e.id; d.headphones = e.headphones;
         d.layoutName = e.headphones ? "casque" : layoutForEndpoint(e).name;
@@ -266,7 +270,7 @@ void refreshDevices() {
 
 // Repli automatique : avec la latence minimale (périodes de ~3 ms), 3 coupures en 2 minutes (hors
 // démarrage) montrent que la machine ne tient pas ce rythme (pilote qui monopolise le processeur,
-// VB-Cable en retard…). On repasse en périodes standard de 10 ms, mémorisées, et on le dit.
+// capture en retard…). On repasse en périodes standard de 10 ms, mémorisées, et on le dit.
 void autoFallbackToStandardLatency(const LiveEngine::Status& st) {
     using Clock = std::chrono::steady_clock;
     static bool tracking = false;
@@ -275,7 +279,7 @@ void autoFallbackToStandardLatency(const LiveEngine::Status& st) {
     static std::deque<Clock::time_point> hits;
     const auto now = Clock::now();
     if (!st.running) { tracking = false; hits.clear(); return; }
-    const int bad = st.underruns + st.captureGlitches;          // sortie + VB-Cable
+    const int bad = st.underruns + st.captureGlitches;          // sortie + capture
     if (!tracking) { tracking = true; started = now; last = bad; hits.clear(); return; }
     if (bad > last) {
         if (now - started > std::chrono::seconds(15))           // la 1re coupure au démarrage est normale
@@ -416,7 +420,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nShow) {
     bool tray = false;
     for (int i = 1; i < argc; ++i) {
         const std::wstring a = argv[i];
-        if (a == L"--configurer-cable") { CoInitializeEx(nullptr, COINIT_MULTITHREADED); return configureCable(); }
         if (a == L"--tray") tray = true;
     }
     LocalFree(argv);
@@ -476,6 +479,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nShow) {
     g_m.settings.gainDb = 0; g_m.settings.followCableVolume = true;
     g_m.settings.marginMs = std::clamp(g_m.settings.marginMs, 12, 30);
     g_m.sofaSupported = sofaSupported();
+    g_m.version = "0.9.0";
+    restoreHushedSessions(appDataDir() + L"\\sessions-sans-cable.txt");
     refreshDevices();
     if (!tray) { ShowWindow(g_hwnd, nShow); UpdateWindow(g_hwnd); }
     if (g_m.settings.liveOnLaunch) startLiveAsync();

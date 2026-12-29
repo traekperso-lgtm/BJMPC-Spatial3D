@@ -21,6 +21,7 @@
 #include "engine.h"
 #include "live.h"
 #include "wasapi_output.h"
+#include "direct_capture.h"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -31,7 +32,7 @@
 
 using namespace s3d;
 
-static const char* kVersion = "0.8.0";
+static const char* kVersion = "0.9.0";
 static std::atomic<bool> gStop{ false };
 
 #ifdef _WIN32
@@ -49,7 +50,7 @@ struct Args {
     std::string input, wavOut, sortie = "auto", sofa;
     double spread = -1, room = -1, gainDb = 0;
     bool forceAmbi = false, infoOnly = false, help = false, list = false;
-    bool live = false, devices = false, configCable = false, restore = false, keepDefault = false, exclusive = false;
+    bool live = false, devices = false, restore = false, exclusive = false;
     bool rotate8d = false;
     std::string inName, outName;
     double latency = 0;          // 0 = marge apprise (minimum 12 ms)
@@ -60,30 +61,28 @@ static void usage() {
     printf(
         "Spatial3D %s - spatialisation 3D (BJMPC Informatique)\n\n"
         "Usage : spatial3d-cli <fichier.wav> [options]  lecture d'un fichier WAV\n"
-        "        spatial3d-cli --temps-reel [options]   son de Windows en direct (via VB-Cable)\n"
+        "        spatial3d-cli --temps-reel [options]   son de Windows en direct\n"
         "(interface graphique : Spatial3D.exe)\n\n"
         "  --sortie <disposition>  auto (defaut : configuration Windows), casque, 2.0, 2.1, 3.0,\n"
         "                          quad, 5.0, 5.1, 7.1, 5.1.2, 5.1.4, 7.1.2, 7.1.4\n"
         "  --wav <fichier.wav>     rendu dans un fichier au lieu de la lecture\n"
-        "  --etalement <degres>    elargit chaque source (0-90, defaut 0)\n"
+        "  --etalement <degres>    ignore : le rendu reste net\n"
         "  --piece <0..1>          piece virtuelle au casque (defaut 0.15)\n"
         "  --8d                    casque : effet 8D, la scene tourne autour de la tete (un tour en 10 s)\n"
-        "  --sofa <fichier.sofa>   HRTF mesuree pour le casque (au lieu de la KEMAR integree)\n"
         "  --ambisonique           traite le fichier comme de l'Ambisonique AmbiX (4 ou 9 canaux)\n"
         "  --volume <dB>           gain general (defaut 0)\n"
         "  --info                  affiche l'analyse et le plan de placement sans jouer\n"
         "  --dispositions          liste les dispositions connues\n\n"
-        "Temps reel :\n"
-        "  --temps-reel            capte VB-Cable (7.1) et spatialise vers la vraie sortie\n"
+        "Temps reel (Windows 10 version 2004+) :\n"
+        "  --temps-reel            capte le son des autres applications et le spatialise\n"
+        "                          La capture est stereo : Windows a deja melange chaque application.\n"
+        "                          La sortie par defaut de Windows n'est pas changee.\n"
         "  --vers <nom>            vraie sortie (partie du nom ; memorisee pour la suite)\n"
-        "  --entree <nom>          autre entree que VB-Cable\n"
         "  --latence <ms>          marge initiale (defaut 12, minimum 12, augmente seule si coupure)\n"
-        "  --garder-sortie         ne pas basculer la sortie par defaut de Windows sur VB-Cable\n"
         "  --exclusif              sortie WASAPI exclusive (latence minimale, sans melangeur Windows)\n"
         "  --latence-standard      periodes WASAPI de 10 ms (si le pilote supporte mal la faible latence)\n"
         "  --peripheriques         liste les sorties et entrees audio\n"
-        "  --configurer-cable      regle VB-Cable en 7.1\n"
-        "  --restaurer             remet la vraie sortie par defaut (apres un plantage)\n", kVersion);
+        "  --restaurer             retablit le volume des autres applications\n", kVersion);
 }
 
 static bool parse(int argc, char** argv, Args& a, std::string& err) {
@@ -94,24 +93,25 @@ static bool parse(int argc, char** argv, Args& a, std::string& err) {
         if (s == "-h" || s == "--aide" || s == "--help") a.help = true;
         else if (s == "--sortie" || s == "--output") { if (!next(a.sortie)) return false; }
         else if (s == "--wav") { if (!next(a.wavOut)) return false; }
-        else if (s == "--sofa") { if (!next(a.sofa)) return false; }
+        else if (s == "--sofa") { if (!next(a.sofa)) return false; }  // accepté, sans effet : KEMAR intégrée
         else if (s == "--etalement" || s == "--spread") { if (!nextD(a.spread)) return false; }
         else if (s == "--piece" || s == "--room") { if (!nextD(a.room)) return false; }
         else if (s == "--volume") { if (!nextD(a.gainDb)) return false; }
         else if (s == "--ambisonique" || s == "--ambisonic") a.forceAmbi = true;
         else if (s == "--info") a.infoOnly = true;
         else if (s == "--dispositions") a.list = true;
-        else if (s == "--temps-reel" || s == "--live") a.live = true;
+        else if (s == "--temps-reel" || s == "--live" || s == "--sans-cable") a.live = true;
         else if (s == "--vers" || s == "--to") { if (!next(a.outName)) return false; }
-        else if (s == "--entree" || s == "--from") { if (!next(a.inName)) return false; }
         else if (s == "--latence") { if (!nextD(a.latency)) return false; }
-        else if (s == "--garder-sortie") a.keepDefault = true;
         else if (s == "--exclusif") a.exclusive = true;
         else if (s == "--8d") a.rotate8d = true;
         else if (s == "--latence-standard") a.standardLatency = true;
         else if (s == "--peripheriques" || s == "--devices") a.devices = true;
-        else if (s == "--configurer-cable") a.configCable = true;
         else if (s == "--restaurer") a.restore = true;
+        else if (s == "--garder-sortie" || s == "--configurer-cable" || s == "--entree" || s == "--from") {
+            err = s + " n'est plus utilise : le temps reel ne passe plus par un cable virtuel";
+            return false;
+        }
         else if (!s.empty() && s[0] == '-') { err = "Option inconnue : " + s; return false; }
         else if (a.input.empty()) a.input = s;
         else { err = "Un seul fichier a la fois"; return false; }
@@ -130,18 +130,17 @@ int run(int argc, char** argv) {
     if (a.help) { usage(); return 0; }
 #ifdef _WIN32
     if (a.devices) return listDevices();
-    if (a.configCable) return configureCable();
     if (a.restore) return restoreOutput();
     if (a.live) {
         LiveArgs la;
-        la.inputName = a.inName; la.outputName = a.outName; la.sortie = a.sortie; la.sofa = a.sofa;
+        la.outputName = a.outName; la.sortie = a.sortie; la.sofa = a.sofa;
         la.spread = a.spread >= 0 ? std::min(a.spread, 90.0) : 0; la.room = a.room; la.gainDb = a.gainDb;
-        la.latencyMs = (int)a.latency; la.keepDefault = a.keepDefault; la.exclusive = a.exclusive; la.rotate8d = a.rotate8d;
+        la.latencyMs = (int)a.latency; la.exclusive = a.exclusive; la.rotate8d = a.rotate8d;
         la.standardLatency = a.standardLatency;
         return runLive(la, gStop);
     }
 #else
-    if (a.devices || a.configCable || a.restore || a.live) { fprintf(stderr, "Erreur : option disponible sous Windows uniquement\n"); return 2; }
+    if (a.devices || a.restore || a.live) { fprintf(stderr, "Erreur : option disponible sous Windows uniquement\n"); return 2; }
 #endif
     if (a.input.empty()) { usage(); return 2; }
 
@@ -160,7 +159,7 @@ int run(int argc, char** argv) {
                dev.formFactorName().c_str(), dev.mixChannels, dev.mixRate, describeMask(dev.mixMask).c_str());
         if (dev.physicalMask) printf(" | haut-parleurs configures : %s", describeMask(dev.physicalMask).c_str());
         printf("\n");
-        if (dev.isVbCable()) printf("  (la sortie par defaut est VB-Cable : un mode --temps-reel tourne peut-etre deja)\n");
+        if (dev.isVbCable()) printf("  (la sortie par defaut est un cable virtuel : Spatial3D utilisera une vraie sortie)\n");
         out = layoutForEndpoint(dev);
         if (out.speakers.empty()) { fprintf(stderr, "Erreur : disposition Windows non reconnue\n"); return 1; }
 #else

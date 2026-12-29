@@ -30,7 +30,7 @@ struct Meters {
     static void feed(std::atomic<float>* m, const float* x, size_t frames, int ch);
 };
 
-// Sortie réelle à utiliser (id réglé, sinon mémorisé, sinon défaut si ce n'est pas VB-Cable)
+// Sortie réelle à utiliser (id réglé, sinon mémorisé, sinon défaut hors câble virtuel)
 bool resolveOutput(const Settings& s, Endpoint& out, std::string& err);
 Layout layoutFor(const Settings& s, const Endpoint& e);
 Layout layoutForEndpoint(const Endpoint& e);
@@ -45,7 +45,7 @@ public:
         std::string error, warning, outputMode, captureMode;
         // latence bout en bout estimée : capture + marge + traitement + limiteur + tampon de sortie
         double capturePeriodMs = 0, processingMs = 0, outputBufferMs = 0, totalLatencyMs = 0;
-        bool followVolume = false, windowsMuted = false;   // volume / sourdine Windows de CABLE Input
+        bool followVolume = false, windowsMuted = false;   // volume / sourdine Windows de la vraie sortie
         double windowsVolumeDb = 0, windowsVolumePct = 100;
         bool volumeDigital = false;        // appliqué par Spatial3D (exclusif sans volume matériel)
     };
@@ -54,7 +54,7 @@ public:
     LiveEngine(const LiveEngine&) = delete;
     LiveEngine& operator=(const LiveEngine&) = delete;
     bool start(const Settings& s, std::string& err);
-    void stop();                       // remet la vraie sortie par défaut
+    void stop();                       // rétablit le volume des autres applications
     bool running() const { return running_; }
     Status status() const;
     Scene scene() const;
@@ -73,8 +73,6 @@ private:
 };
 
 // Utilitaires partagés avec la ligne de commande
-int configureCable();
-bool runElevated(const std::wstring& args);
 std::wstring loadSavedOutput();
 void saveOutput(const std::wstring& id);
 
