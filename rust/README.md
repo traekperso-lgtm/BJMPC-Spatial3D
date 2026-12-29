@@ -18,7 +18,9 @@ fois le rendu spatialisé vers le PCM d’entrée. Sinon la sortie est un WAV fl
 fréquence native (le DSP est f32). Si la source n’est pas à 48 kHz, seules les réponses
 HRTF KEMAR sont rééchantillonnées.
 
-L’interface Windows reste l’hôte du temps réel ; elle n’a pas été réécrite.
+L’interface Windows reste l’hôte graphique ; elle n’a pas été réécrite.
+Le temps réel (capture, compensation, dérive, rendu, pièce, limiteur) est `spatial3d-engine`,
+qui appelle `spatial3d-core` directement. WASAPI reste `spatial3d-wasapi`.
 
 ## Ce que fait le moteur
 

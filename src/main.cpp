@@ -32,7 +32,7 @@
 
 using namespace s3d;
 
-static const char* kVersion = "0.9.0";
+static const char* kVersion = "0.10.0";
 static std::atomic<bool> gStop{ false };
 
 #ifdef _WIN32

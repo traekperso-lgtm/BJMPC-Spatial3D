@@ -63,8 +63,8 @@ public:
     bool moveSpeakers(const Layout& out);
     // Casque : nouveaux azimuts / distances des haut-parleurs virtuels (même nombre de sources)
     bool moveVirtualSpeakers(const std::vector<VirtualSource>& src);
-    void setGainDb(double db) { gain_ = (float)std::pow(10.0, db / 20.0); }
-    Meters meters;
+    void setGainDb(double db);
+    mutable Meters meters;
 private:
     struct Impl;
     std::unique_ptr<Impl> d_;

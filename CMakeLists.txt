@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(Spatial3D VERSION 0.9.0 LANGUAGES CXX)
+project(Spatial3D VERSION 0.10.0 LANGUAGES CXX)
 if(WIN32)
   enable_language(RC)
 endif()
@@ -26,27 +26,28 @@ if(WIN32)
   add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 
-# ---- Cœur Rust, lié à l’interface et à la ligne de commande ----
+# ---- Moteur Rust, lié à l’interface et à la ligne de commande ----
 # L’HRTF KEMAR est embarquée dans le crate Rust (`res/hrtf_kemar_48k.bin`).
-# Sous Windows, la chaîne WASAPI est le crate `spatial3d-wasapi`.
+# Sous Windows, la chaîne WASAPI est le crate `spatial3d-wasapi`, inclus dans le moteur.
 find_program(S3D_CARGO cargo REQUIRED)
 set(S3D_RUST_DIR ${CMAKE_CURRENT_SOURCE_DIR}/rust)
 if(MSVC)
-  set(S3D_RUST_LIB ${S3D_RUST_DIR}/target/release/spatial3d_core.lib)
+  set(S3D_RUST_LIB ${S3D_RUST_DIR}/target/release/spatial3d_engine.lib)
   set(S3D_WASAPI_LIB ${S3D_RUST_DIR}/target/release/spatial3d_wasapi.lib)
   set(S3D_RUSTFLAGS "-C target-feature=+crt-static")
 else()
-  set(S3D_RUST_LIB ${S3D_RUST_DIR}/target/release/libspatial3d_core.a)
+  set(S3D_RUST_LIB ${S3D_RUST_DIR}/target/release/libspatial3d_engine.a)
   set(S3D_WASAPI_LIB ${S3D_RUST_DIR}/target/release/libspatial3d_wasapi.a)
   set(S3D_RUSTFLAGS "")
 endif()
 file(GLOB_RECURSE S3D_RUST_SRC CONFIGURE_DEPENDS
      ${S3D_RUST_DIR}/spatial3d-core/src/*.rs
-     ${S3D_RUST_DIR}/spatial3d-wasapi/src/*.rs)
+     ${S3D_RUST_DIR}/spatial3d-wasapi/src/*.rs
+     ${S3D_RUST_DIR}/spatial3d-engine/src/*.rs)
 if(WIN32)
-  set(S3D_RUST_PACKAGES -p spatial3d-core -p spatial3d-wasapi)
+  set(S3D_RUST_PACKAGES -p spatial3d-engine -p spatial3d-wasapi)
 else()
-  set(S3D_RUST_PACKAGES -p spatial3d-core)
+  set(S3D_RUST_PACKAGES -p spatial3d-engine)
 endif()
 add_custom_command(
   OUTPUT ${S3D_RUST_LIB}
@@ -57,7 +58,7 @@ add_custom_command(
           ${S3D_RUST_DIR}/spatial3d-wasapi/Cargo.toml
           ${CMAKE_CURRENT_SOURCE_DIR}/res/hrtf_kemar_48k.bin
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-  COMMENT "Compilation du cœur Rust"
+  COMMENT "Compilation du moteur Rust"
   VERBATIM)
 add_custom_target(spatial3d_rust DEPENDS ${S3D_RUST_LIB})
 add_library(spatial3d_core STATIC IMPORTED GLOBAL)
@@ -84,7 +85,7 @@ target_link_libraries(spatial3d_cli PRIVATE s3dcore)
 set_target_properties(spatial3d_cli PROPERTIES OUTPUT_NAME spatial3d-cli)
 if(WIN32)
   target_sources(spatial3d_cli PRIVATE src/wasapi_output.cpp src/direct_capture.cpp src/live.cpp src/engine.cpp res/spatial3d.rc)
-  target_link_libraries(spatial3d_cli PRIVATE advapi32 ${S3D_WASAPI_LIB})
+  target_link_libraries(spatial3d_cli PRIVATE advapi32)
   # propsys / oleaut32 / runtimeobject : PROPVARIANT et erreurs WinRT tirés par windows-rs
   target_link_libraries(spatial3d_cli PRIVATE ole32 oleaut32 propsys runtimeobject shell32 avrt)
   if(MINGW)
@@ -101,7 +102,7 @@ if(WIN32)
     ${IMGUI_DIR}/backends/imgui_impl_win32.cpp ${IMGUI_DIR}/backends/imgui_impl_dx11.cpp)
   target_include_directories(Spatial3D PRIVATE ${IMGUI_DIR})
   target_compile_definitions(Spatial3D PRIVATE UNICODE _UNICODE)
-  target_link_libraries(Spatial3D PRIVATE s3dcore ${S3D_WASAPI_LIB} d3d11 d3dcompiler dwmapi ole32 oleaut32 propsys runtimeobject shell32 comdlg32 advapi32 avrt)
+  target_link_libraries(Spatial3D PRIVATE s3dcore d3d11 d3dcompiler dwmapi ole32 oleaut32 propsys runtimeobject shell32 comdlg32 advapi32 avrt)
   if(MINGW)
     target_link_options(Spatial3D PRIVATE -static-libgcc -static-libstdc++ -municode)
   endif()

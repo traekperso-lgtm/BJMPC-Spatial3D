@@ -22,18 +22,26 @@ dependencies = [
 
 [[package]]
 name = "spatial3d-cli"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "spatial3d-core",
 ]
 
 [[package]]
 name = "spatial3d-core"
-version = "0.9.0"
+version = "0.10.0"
+
+[[package]]
+name = "spatial3d-engine"
+version = "0.10.0"
+dependencies = [
+ "spatial3d-core",
+ "spatial3d-wasapi",
+]
 
 [[package]]
 name = "spatial3d-wasapi"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "windows",
  "windows-core",

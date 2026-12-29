@@ -14,14 +14,13 @@ namespace s3d {
 // aucun des deux fils n'attend jamais l'autre, aucune allocation après init().
 class SpscRing {
 public:
+    ~SpscRing();
     void init(size_t capacityFloats);
     size_t push(const float* x, size_t n, size_t channels = 1);  // écrit uniquement des trames entières, résultat en échantillons
     size_t pop(float* dst, size_t max);       // renvoie le nombre lu
     size_t available() const;
 private:
-    std::vector<float> buf_;
-    size_t mask_ = 0;
-    std::atomic<size_t> head_{ 0 }, tail_{ 0 };   // head : écriture, tail : lecture
+    void* h_ = nullptr;
 };
 
 // Rééchantillonneur multicanal à rapport variable (interpolation d'Hermite)
@@ -30,6 +29,7 @@ private:
 // (remplace l'interpolation cubique, qui atténuait les aigus et les modulait au gré de la dérive).
 class AdaptiveResampler {
 public:
+    ~AdaptiveResampler();
     static constexpr int kHalf = 24;          // demi-longueur du filtre (latence en trames d'entrée)
     void init(int channels, size_t capacityFrames = 192000);   // mémoire réservée d'avance
     // Coupure anti-repliement pour un rapport nominal (entrée / sortie) ; recalcule la table.
@@ -42,19 +42,14 @@ public:
     void dropOldest(double keepFrames);
     void reset();
 private:
+    void* h_ = nullptr;
     int ch_ = 2;
-    std::vector<float> buf_;
-    size_t start_ = 0; // préfixe consommé, en échantillons
-    void append(const float* x, size_t count);
-    double pos_ = 1.0;
-    static constexpr int kPhases = 256;
-    std::vector<float> tab_;                  // (kPhases + 1) x 2*kHalf coefficients
-    void buildTable(double cutoff);
 };
 
 // Régulateur du rapport de rééchantillonnage
 class DriftController {
 public:
+    ~DriftController();
     // Plancher de la marge : en dessous, le moindre pic d'un pilote (Wi-Fi, carte graphique…) ou un
     // paquet de capture en retard suffit à vider le tampon. 12 ms laissent de la place à ces aléas.
     static constexpr double kFloorMs = 12;
@@ -66,19 +61,15 @@ public:
     // Coupure : +3 ms de marge. Sans coupure, la marge redescend seule de 1 ms par minute jusqu'à
     // son plancher (kFloorMs), sans repasser sous le niveau d'une coupure des 30 dernières minutes.
     void onUnderrun();
-    double ratio() const { return nominal_ * (1.0 + adj_); }
-    double ppm() const { return adj_ * 1e6; }
-    double driftPpm() const { return integ_ * 1e6; }     // dérive estimée (partie intégrale)
-    double marginFrames() const { return margin_; }
-    double primeFrames() const { return margin_ * 2; } // niveau de reprise après une coupure
-    double marginMs() const { return margin_ / inRate_ * 1000; }
-    double lowMs() const { return lastLow_ / inRate_ * 1000; }
+    double ratio() const;
+    double ppm() const;
+    double driftPpm() const;     // dérive estimée (partie intégrale)
+    double marginFrames() const;
+    double primeFrames() const; // niveau de reprise après une coupure
+    double marginMs() const;
+    double lowMs() const;
 private:
-    double nominal_ = 1, inRate_ = 48000, outRate_ = 48000;
-    double margin_ = 480, maxMargin_ = 9600, minMargin_ = 240;
-    double quiet_ = 0, sinceUnderrun_ = 1e9, badMargin_ = 0;
-    double winLow_ = 1e18, winTime_ = 0, lastLow_ = 0;
-    double integ_ = 0, adj_ = 0;
+    void* h_ = nullptr;
 };
 
 // Étage d'entrée complet du temps réel : tampon + rééchantillonnage + régulation, avec FONDUS
@@ -87,24 +78,20 @@ private:
 //  - tampon qui déborde (pause, veille…) : fondu enchaîné entre l'ancienne et la nouvelle position.
 class LiveInputStage {
 public:
+    ~LiveInputStage();
     void init(int channels, double inRate, double outRate, int marginMs);
-    void feed(const std::vector<float>& interleaved) { rs_.push(interleaved); }
-    void feed(const float* interleaved, size_t frames) { rs_.push(interleaved, frames); }
+    void feed(const std::vector<float>& interleaved);
+    void feed(const float* interleaved, size_t frames);
     // Remplit `frames` trames d'entrée ; sourceIdle = aucune donnée reçue récemment (pas une coupure)
     void produce(float* out, size_t frames, bool sourceIdle);
     const DriftController& controller() const { return dc_; }
-    int underruns() const { return underruns_; }
-    int drops() const { return drops_; }
-    bool priming() const { return priming_; }
+    int underruns() const;
+    int drops() const;
+    bool priming() const { return false; }
 private:
-    int ch_ = 2, F_ = 96;
-    double inRate_ = 48000;
-    AdaptiveResampler rs_;
+    void* h_ = nullptr;
+    int ch_ = 2;
     DriftController dc_;
-    bool priming_ = true;
-    int fadeIn_ = 0;
-    int underruns_ = 0, drops_ = 0;
-    std::vector<float> old_;
 };
 
 } // namespace s3d

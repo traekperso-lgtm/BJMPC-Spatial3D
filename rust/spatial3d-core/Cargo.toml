@@ -1,6 +1,6 @@
 [package]
 name = "spatial3d-core"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2021"
 description = "Cœur temps réel de spatialisation 3D (HRTF, Ambisonique, VBAP), sans allocation sur le chemin audio"
 license = "MIT"

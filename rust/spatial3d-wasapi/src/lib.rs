@@ -11,7 +11,7 @@ mod com;
 #[cfg(windows)]
 mod devices;
 #[cfg(windows)]
-mod ffi;
+pub mod ffi;
 #[cfg(windows)]
 mod hush;
 #[cfg(windows)]
@@ -26,7 +26,21 @@ mod render;
 mod volume;
 
 #[cfg(windows)]
+pub use capture::Capture;
+#[cfg(windows)]
 pub use devices::{list_endpoints, EndpointInfo};
+#[cfg(windows)]
+pub use hush::{restore as restore_hushed, Hush, HUSH_SCALE};
+#[cfg(windows)]
+pub use loopback::{process_loopback_available, Loopback};
+#[cfg(windows)]
+pub use policy::set_default_endpoint;
+#[cfg(windows)]
+pub use process::prepare as prepare_process_for_audio;
+#[cfg(windows)]
+pub use render::{play, PlayOptions};
+#[cfg(windows)]
+pub use volume::VolumeWatch;
 
 #[cfg(not(windows))]
 #[derive(Clone, Debug, Default)]
