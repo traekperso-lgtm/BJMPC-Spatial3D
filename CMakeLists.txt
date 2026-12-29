@@ -77,6 +77,10 @@ if(MSVC)
 else()
   target_link_libraries(s3dcore PUBLIC gcc_s util rt pthread dl m)
 endif()
+if(WIN32)
+  # Le moteur statique contient WASAPI : MMCSS, PROPVARIANT, erreurs WinRT.
+  target_link_libraries(s3dcore PUBLIC ole32 oleaut32 propsys runtimeobject shell32 advapi32 avrt)
+endif()
 
 # ---- Exécutable ----
 add_executable(spatial3d_cli src/main.cpp)
@@ -113,5 +117,10 @@ if(S3D_BUILD_TESTS)
   enable_testing()
   add_executable(s3d_tests tests/test_core.cpp)
   target_link_libraries(s3d_tests PRIVATE s3dcore)
+  if(WIN32)
+    # s3d_tests lie spatial3d_engine, qui contient WASAPI. La lib statique Rust
+    # ne propage pas avrt / propsys / oleaut32 / runtimeobject au lien MSVC.
+    target_link_libraries(s3d_tests PRIVATE ole32 oleaut32 propsys runtimeobject shell32 advapi32 avrt)
+  endif()
   add_test(NAME moteur COMMAND s3d_tests)
 endif()

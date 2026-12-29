@@ -68,7 +68,7 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> d_;
-    std::atomic<bool> running_{ false };
+    mutable std::atomic<bool> running_{ false };
     std::atomic<float> gain_{ 1.f };
 };
 
