@@ -1,7 +1,8 @@
 //! Session temps réel : capture, compensation, rendu, lecture.
 
+use crate::dsp::distance_alignment;
 #[cfg(windows)]
-use crate::dsp::{distance_alignment, DistanceAligner, Limiter};
+use crate::dsp::{DistanceAligner, Limiter};
 use crate::render::{RenderOptions, Renderer, Source};
 #[cfg(windows)]
 use crate::resample::LiveInputStage;
