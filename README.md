@@ -1,10 +1,10 @@
 # Spatial3D — spatialisation 3D pour Windows
 
-**BJMPC Informatique** · v0.9.0 · Windows
+**BJMPC Informatique** · v0.10.0 · Windows
 
 Spatial3D regarde comment le PC est équipé (casque, stéréo, 5.1, 7.1, 7.1.4…) et place le son au
-meilleur endroit possible sur **ce** matériel. Le moteur de spatialisation et la chaîne WASAPI sont
-en Rust. L’interface Windows existante reste l’hôte. Aucun câble virtuel n’est demandé.
+meilleur endroit possible sur **ce** matériel. Le moteur temps réel, la spatialisation et la chaîne
+WASAPI sont en Rust. L’interface Windows existante reste l’hôte. Aucun câble virtuel n’est demandé.
 
 ## L'application
 
@@ -67,8 +67,8 @@ La ligne de commande reste disponible : `spatial3d-cli` (voir plus bas).
      début (sinc fenêtrée) : l'écart de temps entre oreilles (ITD) varie de façon continue, sans
      palier de 21 µs (au plus 1 µs par pas de 0,1°, 32,5° tombe à 0,3 µs du milieu de 30° et 35°),
      et un haut-parleur virtuel ou une réflexion tombe exactement à l'angle voulu. Le rendu actif
-     utilise cette KEMAR, dans le cœur Rust. La pièce virtuelle (réflexions et réverbération) reste
-     dans l'hôte, au casque seulement.
+     utilise cette KEMAR, dans le cœur Rust. La pièce virtuelle (réflexions et réverbération) est
+     dans le moteur Rust, au casque seulement.
    - **LFE** → caisson s'il existe, sinon avant gauche/droite à −6 dB.
 4. **Sécurité** : limiteur crête en sortie (pas de saturation quand on replie 12 canaux sur 2).
 
@@ -216,9 +216,9 @@ L'installateur n'est pas signé : si SmartScreen affiche « Éditeur inconnu »,
 
 ### Le plus simple : GitHub Actions
 Le workflow `.github/workflows/windows.yml` lance les tests Rust, compile `Spatial3D.exe` et
-`spatial3d-cli.exe`, lance les tests de l’hôte, et publie le zip `Spatial3D-win64` ainsi que
-l’installateur `Spatial3D-Setup` dans l’onglet **Actions**. Une nouvelle version sur `main` crée
-aussi une Release.
+`spatial3d-cli.exe`, lance les tests de l’hôte, et publie le zip portable `Spatial3D-win64-zip`,
+le dossier `Spatial3D-win64` ainsi que l’installateur `Spatial3D-Setup` dans l’onglet **Actions**.
+Une nouvelle version sur `main` crée aussi une Release.
 
 ### En local : double-clic sur `build-windows.bat`
 Le script fait tout, sans rien installer à la main :
@@ -247,19 +247,20 @@ moteur pour le casque, les enceintes et l’effet 8D. La chaîne WASAPI est le c
 |---|---|
 | `src/gui_main.cpp` | Application Windows : fenêtre Direct3D 11 (rafraîchissement économe), zone de notification, instance unique |
 | `src/ui.*` | Interface Dear ImGui (portable) : onglets, vue de la scène, VU-mètres, réglages |
-| `src/engine.*` | `LiveEngine` (temps réel, anneau sans verrou, latence estimée) ; réglages persistants |
+| `src/engine.*` | Pont `LiveEngine` vers le temps réel Rust ; réglages persistants |
 | `src/wav_reader.*` / `wav_writer.*` | Lecture et écriture WAV (PCM/flottant, EXTENSIBLE) pour la ligne de commande |
 | `src/layout.*` | Dispositions (masques identiques à `SPEAKER_*` de Windows) et positions normalisées |
 | `src/sources.*` | Sources virtuelles : 1 par canal, ou décodage Ambisonique |
-| `src/renderer.*` | Hôte du rendu : mixage des sources, LFE, pièce, appel du cœur Rust |
-| `src/dsp.*` | Pièce virtuelle FDN, limiteur à anticipation, FTZ/DAZ |
+| `src/renderer.*` | Pont C++ vers le rendu Rust |
+| `src/dsp.*` | Pont C++ : limiteur, alignement de distance ; FTZ/DAZ |
 | `rust/spatial3d-core` | Seul moteur de spatialisation : HRTF KEMAR, VBAP, Ambisonique, 8D |
-| `ARCHIVES/` | Version complète d’avant l’allègement |
+| `rust/spatial3d-engine` | Moteur temps réel : capture compensée, anneau, dérive, mixage, pièce, distances, limiteur |
+| `ARCHIVES/` | Ancien hôte C++ du moteur, et version d’avant l’allègement |
 | `src/wasapi_output.*` | Pont C++ vers la chaîne WASAPI Rust : périphériques, lecture, volume |
-| `src/direct_capture.*` | Pont C++ : capture stéréo des autres applications, volumes baissés puis rétablis |
+| `src/direct_capture.*` | Pont C++ : disponibilité de la capture et rétablissement des volumes |
 | `rust/spatial3d-wasapi` | WASAPI en Rust : périphériques, lecture, capture, volume |
-| `src/live.*` | Mode temps réel : capture des autres applications → moteur → vraie sortie |
-| `src/live_core.*` | Anneau SPSC, rééchantillonneur sinc polyphase, régulateur de dérive d'horloge (portable, testé) |
+| `src/live.*` | Mode temps réel en ligne de commande, via `LiveEngine` |
+| `src/live_core.*` | Pont C++ : anneau, rééchantillonneur et régulateur de dérive |
 | `tests/test_core.cpp` | 82 vérifications (effet 8D, plancher de marge, HRTF interpolée à la fraction d'échantillon, marge qui se resserre, distance au casque, HRTF, distances, fidélité du rééchantillonneur, positions d’enceintes, identités, downmix, hauteurs, Ambisonique, ITD/ILD, dérive, limiteur, absence de clics, anneau, convolution, WAV) |
 
 ## Limites connues

@@ -1,5 +1,6 @@
 #include "engine.h"
 #include "direct_capture.h"
+#include "rust_host.h"
 #include "dsp.h"
 #include <cstring>
 #include "live_core.h"
@@ -189,343 +190,188 @@ static RenderOptions optionsFor(const Settings& s, const Layout& out) {
     return o;
 }
 
+
 // =============================================================================================
-//  Temps réel
+//  Temps réel — le traitement est dans spatial3d-engine
 // =============================================================================================
 struct LiveEngine::Impl {
-    using Clock = std::chrono::steady_clock;
-    Settings set;
-    Endpoint outEp;
-    std::unique_ptr<Renderer> renderer;
+    void* live = s3d_live_create();
     Scene scene;
-    // déplacement des enceintes en direct : l'interface dépose, le fil audio échange et rend l'ancien
-    std::atomic<Renderer*> pending{ nullptr }, retired{ nullptr };
     std::vector<VirtualSource> sources;
+    std::vector<int> ids;
     RenderOptions opt;
-    int outRate = 48000;
-    std::vector<float> xfade;               // rendu du nouveau moteur pendant le fondu
-    DistanceAligner align;                  // distances réelles des enceintes (retard + niveau)
-    // historique de l'entrée du rendu : amorce le nouveau moteur avant l'échange (filtres HRTF pleins)
-    static constexpr size_t kHist = 2048;
-    std::vector<float> hist, primeIn, primeOut;
-    size_t histW = 0;
-    EndpointVolumeWatch vol;                // volume / sourdine de la vraie sortie
-    bool followVol = false;
-    SessionHush hush;                       // baisse le son direct des autres applications
-    std::vector<float> capScratch;          // compensation du gain de session, fil de capture seulement
-    ~Impl() { delete pending.exchange(nullptr); delete retired.exchange(nullptr); }
-    SpscRing ring;                         // capture -> rendu, sans verrou
-    std::promise<void> go;                 // la capture démarre une fois le moteur prêt
-    std::atomic<int> ringOverflow{ 0 };
-    LiveInputStage stage;
-    Limiter lim;
-    std::thread capThread, renderThread;
-    std::atomic<bool> stop{ false }, capStop{ false }, idle{ true };
-    std::atomic<long long> lastDataMs{ -100000 }, capturedFrames{ 0 };
-    std::atomic<int> underruns{ 0 }, drops{ 0 }, capGlitches{ 0 };
-    std::string outputMode, captureMode;
-    double capPeriodMs = 10, procMs = 0;
-    std::atomic<double> outBufMs{ 0 };
-    std::atomic<double> lowMs{ 0 }, marginMs{ 0 }, driftPpm{ 0 };
-    int capCh = 0, capRate = 48000; uint32_t capMask = 0;
-    Clock::time_point t0 = Clock::now();
-    mutable std::mutex m;
-    std::string error, warning;
-    mutable long long lastFrames = 0, lastT = 0;
-    mutable double inHz = 0;
-    std::vector<float> incoming, inBuf;      // préalloués avant le démarrage du rendu
-
-    long long nowMs() const { return (long long)std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count(); }
-    void setError(const std::string& e) { std::lock_guard<std::mutex> lk(m); if (error.empty()) error = e; }
+    int inCh = 2;
+    ~Impl() { if (live) s3d_live_destroy(live); }
 };
 
 LiveEngine::LiveEngine() = default;
 LiveEngine::~LiveEngine() { stop(); }
 
+static void packSpeakers(const Layout& out, std::vector<S3dOutSpeaker>& speakers) {
+    speakers.clear();
+    for (const auto& sp : out.speakers) {
+        S3dOutSpeaker s{};
+        s.id = sp.id; s.az = (float)sp.az; s.el = (float)sp.el; s.dist = (float)sp.dist; s.lfe = sp.lfe ? 1 : 0;
+        speakers.push_back(s);
+    }
+}
+static void packSources(const std::vector<VirtualSource>& src, std::vector<S3dSource>& out, std::vector<std::vector<float>>& weights) {
+    weights.clear(); out.clear();
+    for (const auto& s : src) weights.push_back(s.w);
+    for (size_t i = 0; i < src.size(); ++i) {
+        S3dSource s{};
+        s.az = (float)src[i].az; s.el = (float)src[i].el; s.dist = (float)src[i].dist; s.lfe = src[i].lfe ? 1 : 0;
+        s.weight_count = (uint32_t)weights[i].size();
+        s.weights = weights[i].data();
+        out.push_back(s);
+    }
+}
+
 bool LiveEngine::start(const Settings& s, std::string& err) {
     stop();
     d_ = std::make_unique<Impl>();
-    auto& d = *d_;
-    d.set = s;
     meters.reset();
-
-    if (!resolveOutput(s, d.outEp, err)) return false;
-    saveOutput(d.outEp.id);
+    Endpoint ep;
+    if (!resolveOutput(s, ep, err)) return false;
+    saveOutput(ep.id);
     restoreHushedSessions(appDataDir() + L"\\sessions-sans-cable.txt");
-    releaseLeftoverVirtualDefault(d.outEp);
+    releaseLeftoverVirtualDefault(ep);
     if (!processLoopbackAvailable()) {
         err = "Le son 3D en direct demande Windows 10 version 2004 ou plus recent.";
         return false;
     }
-    d.warning = "Capture stereo : Windows a deja melange chaque application. "
-                "Les positions 5.1 et 7.1 d'un jeu ou d'un film ne sont plus separees.";
-
-    // Capture : ouverte DANS son fil (objets COM créés et utilisés au même endroit)
-    std::promise<std::string> opened;
-    auto openedF = opened.get_future();
-    const int wantRate = d.outEp.mixRate > 0 ? d.outEp.mixRate : 48000;
-    d.capThread = std::thread([this, &opened, wantRate] {
-        auto& d = *d_;
-        ProcessLoopbackCapture cap;
-        std::string e;
-        if (!cap.open(wantRate, e)) { opened.set_value(e); return; }
-        d.capCh = cap.channels(); d.capRate = cap.rate(); d.capMask = cap.mask();
-        d.capPeriodMs = cap.periodMs();
-        { char b[96]; snprintf(b, sizeof b, "%s, période %.1f ms", cap.modeInfo().c_str(), d.capPeriodMs); d.captureMode = b; }
-        auto goF = d.go.get_future();
-        opened.set_value("");
-        goF.wait();                                // tampon et moteur prêts
-        if (d.capStop) return;
-        enableFlushToZero();
-        std::string runErr;
-        const int ch = d.capCh;
-        cap.run([&](const float* x, size_t n, bool, bool discontinuity) {
-            if (discontinuity) ++d.capGlitches;
-            const float g = d.hush.captureGain();
-            const float* src = x;
-            if (g != 1.f) {
-                if (d.capScratch.size() < n * (size_t)ch) d.capScratch.resize(n * (size_t)ch);
-                for (size_t i = 0; i < n * (size_t)ch; ++i) d.capScratch[i] = x[i] * g;
-                src = d.capScratch.data();
-            }
-            if (d.ring.push(src, n * ch, ch) < n * ch) ++d.ringOverflow;
-            d.capturedFrames += (long long)n;
-            d.lastDataMs = d.nowMs();
-        }, d.capStop, runErr);
-        if (!runErr.empty()) { d.setError(runErr); d.stop = true; }
-    });
-    err = openedF.get();
-    if (!err.empty()) { d.capThread.join(); return false; }
-
-    // Entrée stéréo : Windows a déjà mélangé chaque application avant la capture.
+    const int rate = ep.mixRate > 0 ? ep.mixRate : 48000;
+    Layout inLay; layoutFromName("2.0", inLay);
     std::vector<int> ids;
-    for (auto& sp : layoutFromMask(d.capMask).speakers) ids.push_back(sp.id);
-    if ((int)ids.size() != d.capCh) {
-        Layout l; ids.clear();
-        layoutFromName("2.0", l);
-        for (auto& sp : l.speakers) ids.push_back(sp.id);
-        ids.resize(d.capCh, -1);
-    }
+    for (auto& sp : inLay.speakers) ids.push_back(sp.id);
     auto sources = sourcesFromChannels(ids);
-    const Layout outL = layoutFor(s, d.outEp);
+    const Layout outL = layoutFor(s, ep);
     if (outL.headphones) applyVirtualSpeakerOverrides(sources, ids, s.speakerPos);
     const RenderOptions opt = optionsFor(s, outL);
-    const int outRate = d.outEp.mixRate;
-    d.renderer = makeRenderer(sources, d.capCh, outL, outRate, opt, err);
-    d.sources = sources; d.opt = opt; d.outRate = outRate;
-    if (!d.renderer) { d.capStop = true; d.go.set_value(); d.capThread.join(); return false; }
-    d.scene = makeScene(sources, d.capCh, outL, opt);
-    d.scene.inIds = ids;
-    d.scene.inputName = "Stereo des applications";
-    d.scene.outputName = d.outEp.name;
-    d.scene.plan = d.renderer->describe();
+    d_->sources = sources; d_->ids = ids; d_->opt = opt; d_->inCh = 2;
+    d_->scene = makeScene(sources, 2, outL, opt);
+    d_->scene.inIds = ids;
+    d_->scene.inputName = "Stereo des applications";
+    d_->scene.outputName = ep.name;
 
-    d.ring.init((size_t)d.capRate * d.capCh);        // 1 seconde de marge
-    d.incoming.assign((size_t)d.capRate * d.capCh, 0.f);
-    {
-        std::string he;
-        if (!d.hush.start(appDataDir() + L"\\sessions-sans-cable.txt", he)) {
-            d.capStop = true; d.go.set_value(); d.capThread.join();
-            err = he;
-            return false;
-        }
-    }
-    d.inBuf.assign((size_t)16384 * d.capCh, 0.f);
-    d.xfade.assign((size_t)16384 * d.renderer->outChannels(), 0.f);
-    d.hist.assign(Impl::kHist * d.capCh, 0.f); d.primeIn.assign(Impl::kHist * d.capCh, 0.f);
-    d.primeOut.assign(Impl::kHist * d.renderer->outChannels(), 0.f); d.histW = 0;
-    d.align.init(d.renderer->outChannels(), outRate, 0.02);
-    { auto al = computeDistanceAlignment(outL); d.align.setTargets(al.delaySec, al.gain); }
-    if (s.followCableVolume) {
-        std::string ve;
-        // Même périphérique des deux côtés : on lit le volume de la vraie sortie.
-        // En partagé, Windows l'applique déjà ; `gain()` ne sert qu'en exclusif sans volume matériel.
-        d.followVol = d.vol.start(d.outEp.id, d.outEp.id, ve);
-        if (!d.followVol && d.warning.empty()) d.warning = ve;
-    }
-    d.stage.init(d.capCh, d.capRate, outRate, std::clamp(s.marginMs, 12, 200));
-    d.marginMs = d.stage.controller().marginMs();
-    d.lim.init(outRate, d.renderer->outChannels());
-    d.procMs = 1000.0 * (d.renderer->latencyFrames() + d.lim.latencyFrames()) / outRate
-             + 1000.0 * AdaptiveResampler::kHalf / d.capRate;
+    std::vector<S3dOutSpeaker> speakers;
+    packSpeakers(outL, speakers);
+    std::vector<S3dSource> packed;
+    std::vector<std::vector<float>> weights;
+    packSources(sources, packed, weights);
+    const std::string outId = toUtf8(ep.id);
+    const std::string journal = toUtf8(appDataDir() + L"\\sessions-sans-cable.txt");
+    S3dLiveConfig cfg{};
+    cfg.output_id = (const uint8_t*)outId.data();
+    cfg.output_id_len = (uint32_t)outId.size();
+    cfg.sample_rate = rate;
+    cfg.headphones = outL.headphones ? 1 : 0;
+    cfg.speakers = speakers.data();
+    cfg.speaker_count = (uint32_t)speakers.size();
+    cfg.sources = packed.data();
+    cfg.source_count = (uint32_t)packed.size();
+    cfg.in_ch = 2;
+    cfg.room = (float)opt.room;
+    cfg.rotate = opt.rotatePeriodSec > 0 ? 1 : 0;
+    cfg.gain = gain_.load();
+    cfg.margin_ms = s.marginMs;
+    cfg.exclusive = s.exclusive ? 1 : 0;
+    cfg.low_latency = s.lowLatency ? 1 : 0;
+    cfg.follow_volume = s.followCableVolume ? 1 : 0;
+    cfg.journal = (const uint8_t*)journal.data();
+    cfg.journal_len = (uint32_t)journal.size();
     setGainDb(s.gainDb);
-
-    const int outCh = d.renderer->outChannels();
-    const uint32_t outMask = (uint32_t)(outL.mask() & 0xFFFFFFFFu);
+    cfg.gain = gain_.load();
+    char buf[256] = {};
+    if (s3d_live_start(d_->live, &cfg, buf, sizeof buf) != 0) {
+        err = buf;
+        return false;
+    }
+    s3d_live_gain(d_->live, gain_.load());
+    S3dLiveStatus st{};
+    s3d_live_status(d_->live, &st);
+    d_->scene.plan = st.plan;
     running_ = true;
-    d.go.set_value();
-    d.renderThread = std::thread([this, outCh, outMask, outRate] {
-        auto& d = *d_;
-        bool ftz = true;
-        float volCur = d.followVol ? d.vol.gain() : 1.f;
-        auto pull = [&](float* dst, size_t frames) -> size_t {
-            if (ftz) { ftz = false; enableFlushToZero(); }
-            const size_t got = d.ring.pop(d.incoming.data(), d.incoming.size());
-            if (got) d.stage.feed(d.incoming.data(), got / d.capCh);
-            if (frames * d.capCh > d.inBuf.size()) d.inBuf.resize(frames * d.capCh);
-            const bool sourceIdle = d.nowMs() - d.lastDataMs.load() > 100;
-            d.idle = sourceIdle;
-            d.stage.produce(d.inBuf.data(), frames, sourceIdle);
-            Meters::feed(meters.in, d.inBuf.data(), frames, d.capCh);
-            d.renderer->process(d.inBuf.data(), dst, frames);
-            // enceintes déplacées : fondu enchaîné ancienne -> nouvelle matrice sur ce bloc
-            if (d.pending.load(std::memory_order_acquire) && !d.retired.load(std::memory_order_acquire) &&
-                frames * outCh <= d.xfade.size()) {
-                Renderer* nr = d.pending.exchange(nullptr);
-                if (nr) {
-                    // amorce : le nouveau moteur rejoue les ~43 dernières ms d'entrée (sortie ignorée)
-                    const size_t H = Impl::kHist, ch = (size_t)d.capCh;
-                    for (size_t f = 0; f < H; ++f) {
-                        const size_t src = (d.histW + f) % H;
-                        for (size_t c = 0; c < ch; ++c) d.primeIn[f * ch + c] = d.hist[src * ch + c];
-                    }
-                    nr->process(d.primeIn.data(), d.primeOut.data(), H);
-                    nr->process(d.inBuf.data(), d.xfade.data(), frames);
-                    const float inv = 1.f / (float)frames;
-                    for (size_t f = 0; f < frames; ++f) {
-                        const float t = (f + 1) * inv;
-                        for (int c = 0; c < outCh; ++c) {
-                            float& o = dst[f * outCh + c];
-                            o += t * (d.xfade[f * outCh + c] - o);
-                        }
-                    }
-                    d.retired.store(d.renderer.release(), std::memory_order_release);
-                    d.renderer.reset(nr);
-                }
-            }
-            for (size_t f = 0; f < frames; ++f) {           // historique de l'entrée du rendu
-                std::memcpy(&d.hist[d.histW * d.capCh], &d.inBuf[f * d.capCh], sizeof(float) * d.capCh);
-                d.histW = (d.histW + 1) % Impl::kHist;
-            }
-            d.align.process(dst, frames);
-            // gain général x volume Windows de CABLE Input (rampe sur le bloc : ni clic ni zip)
-            const float g = gain_.load();
-            const float volT = d.followVol ? d.vol.gain() : 1.f;
-            if (g != 1.f || volT != 1.f || volCur != 1.f) {
-                const float step = (volT - volCur) / (float)frames;
-                for (size_t f = 0; f < frames; ++f) {
-                    volCur += step;
-                    const float k = g * volCur;
-                    for (int c = 0; c < outCh; ++c) dst[f * outCh + c] *= k;
-                }
-                volCur = volT;
-            }
-            d.lim.process(dst, frames);
-            Meters::feed(meters.out, dst, frames, outCh);
-            const auto& dc = d.stage.controller();
-            d.lowMs = dc.lowMs(); d.marginMs = dc.marginMs(); d.driftPpm = dc.driftPpm();
-            d.underruns = d.stage.underruns(); d.drops = d.stage.drops();
-            return frames;
-        };
-        std::string e, mode;
-        PlayOptions po; po.bufferMs = 20; po.exclusive = d.set.exclusive; po.lowLatency = d.set.lowLatency;
-        int bufFrames = 0;
-        bool first = true;
-        auto pullAndReport = [&](float* dst, size_t frames) -> size_t {
-            if (first) {
-                first = false; d.outBufMs = 1000.0 * bufFrames / outRate;
-                d.vol.setExclusive(mode.rfind("exclusif", 0) == 0);
-                std::lock_guard<std::mutex> lk(d.m); d.outputMode = mode;
-            }
-            return pull(dst, frames);
-        };
-        playWasapi(d.outEp.id, outCh, outMask, outRate, po, pullAndReport, d.stop, e, &mode, &bufFrames);
-        if (!e.empty()) d.setError(e);
-        d.capStop = true;
-        running_ = false;
-    });
     return true;
 }
 
+void LiveEngine::setGainDb(double db) {
+    gain_ = (float)std::pow(10.0, db / 20.0);
+    if (d_ && d_->live) s3d_live_gain(d_->live, gain_.load());
+}
+
 void LiveEngine::stop() {
-    if (!d_) return;
-    auto& d = *d_;
-    d.stop = true; d.capStop = true;
-    if (d.renderThread.joinable()) d.renderThread.join();
-    if (d.capThread.joinable()) d.capThread.join();
-    d.vol.stop();
-    d.hush.stop();
+    if (d_ && d_->live) s3d_live_stop(d_->live);
     running_ = false;
     meters.reset();
 }
 
 LiveEngine::Status LiveEngine::status() const {
     Status st;
-    if (!d_) return st;
-    auto& d = *d_;
-    st.running = running_;
-    st.idle = d.idle;
-    st.marginMs = d.marginMs; st.lowMs = d.lowMs; st.driftPpm = d.driftPpm;
-    st.underruns = d.underruns;
-    st.drops = d.drops.load() + d.ringOverflow.load(); // inclut les pertes à la capture
-    st.captureGlitches = d.capGlitches;
-    std::lock_guard<std::mutex> lk(d.m);
-    st.outputMode = d.outputMode;
-    st.captureMode = d.captureMode;
-    st.capturePeriodMs = d.capPeriodMs; st.processingMs = d.procMs; st.outputBufferMs = d.outBufMs;
-    st.totalLatencyMs = st.outputBufferMs > 0 ? st.capturePeriodMs + st.marginMs + st.processingMs + st.outputBufferMs : 0;
-    const long long f = d.capturedFrames.load(), t = d.nowMs();
-    if (t - d.lastT >= 1000) {
-        const double hz = (f - d.lastFrames) * 1000.0 / (double)(t - d.lastT);
-        d.inHz = d.inHz == 0 ? hz : d.inHz + 0.3 * (hz - d.inHz);
-        d.lastFrames = f; d.lastT = t;
+    if (!d_ || !d_->live) return st;
+    float inM[32] = {}, outM[32] = {};
+    s3d_live_meters(d_->live, inM, outM);
+    for (int i = 0; i < kMaxMeters; ++i) {
+        float cur = meters.in[i].load();
+        while (inM[i] > cur && !meters.in[i].compare_exchange_weak(cur, inM[i])) {}
+        cur = meters.out[i].load();
+        while (outM[i] > cur && !meters.out[i].compare_exchange_weak(cur, outM[i])) {}
     }
-    st.inHz = d.inHz;
-    st.error = d.error; st.warning = d.warning;
-    st.followVolume = d.followVol;
-    if (d.followVol) {
-        st.windowsMuted = d.vol.muted(); st.windowsVolumeDb = d.vol.levelDb();
-        st.windowsVolumePct = d.vol.levelPercent(); st.volumeDigital = d.vol.digital();
-    }
+    S3dLiveStatus rs{};
+    s3d_live_status(d_->live, &rs);
+    st.running = rs.running != 0;
+    st.idle = rs.idle != 0;
+    st.marginMs = rs.margin_ms; st.lowMs = rs.low_ms; st.driftPpm = rs.drift_ppm;
+    st.underruns = rs.underruns; st.drops = rs.drops; st.captureGlitches = rs.capture_glitches;
+    st.outputMode = rs.output_mode; st.captureMode = rs.capture_mode;
+    st.capturePeriodMs = rs.capture_period_ms; st.processingMs = rs.processing_ms;
+    st.outputBufferMs = rs.output_buffer_ms; st.totalLatencyMs = rs.total_latency_ms;
+    st.error = rs.error; st.warning = rs.warning;
+    st.followVolume = rs.follow_volume != 0;
+    st.windowsMuted = rs.windows_muted != 0;
+    st.windowsVolumeDb = rs.windows_volume_db;
+    st.windowsVolumePct = rs.windows_volume_pct;
+    st.volumeDigital = rs.volume_digital != 0;
+    if (!st.running) running_ = false;
     return st;
 }
 
 Scene LiveEngine::scene() const {
     if (!d_) return Scene{};
-    std::lock_guard<std::mutex> lk(d_->m);
     return d_->scene;
 }
 
 bool LiveEngine::moveSpeakers(const Layout& out) {
     if (!d_ || !running_) return false;
-    auto& d = *d_;
-    if (out.headphones || d.scene.out.headphones || out.speakers.size() != d.scene.out.speakers.size()) return false;
-    { auto al = computeDistanceAlignment(out); d.align.setTargets(al.delaySec, al.gain); }
-    bool sameAngles = true;
-    for (size_t i = 0; i < out.speakers.size(); ++i)
-        if (out.speakers[i].az != d.scene.out.speakers[i].az || out.speakers[i].el != d.scene.out.speakers[i].el) sameAngles = false;
-    if (sameAngles) {                             // seule la distance a changé : pas de nouvelle matrice
-        std::lock_guard<std::mutex> lk(d.m);
-        d.scene.out = out;
-        return true;
-    }
-    delete d.retired.exchange(nullptr);           // ancien moteur rendu par le fil audio
-    std::string err;
-    auto r = makeRenderer(d.sources, d.capCh, out, d.outRate, d.opt, err);
-    if (!r || r->outChannels() != d.scene.outChannels) return false;
-    Scene sc = makeScene(d.sources, d.capCh, out, d.opt);
-    delete d.pending.exchange(r.release());        // remplace un déplacement pas encore appliqué
-    std::lock_guard<std::mutex> lk(d.m);
-    sc.inIds = d.scene.inIds; sc.inputName = d.scene.inputName; sc.outputName = d.scene.outputName;
-    sc.plan = d.scene.plan;
-    d.scene = std::move(sc);
+    if (out.headphones || d_->scene.out.headphones || out.speakers.size() != d_->scene.out.speakers.size()) return false;
+    std::vector<S3dOutSpeaker> speakers;
+    packSpeakers(out, speakers);
+    std::vector<S3dSource> packed;
+    std::vector<std::vector<float>> weights;
+    packSources(d_->sources, packed, weights);
+    if (s3d_live_replace(d_->live, 0, speakers.data(), (uint32_t)speakers.size(), packed.data(), (uint32_t)packed.size()) != 0)
+        return false;
+    d_->scene = makeScene(d_->sources, d_->inCh, out, d_->opt);
+    d_->scene.inIds = d_->ids;
+    d_->scene.inputName = "Stereo des applications";
+    d_->scene.outputName = d_->scene.outputName;
     return true;
 }
 
 bool LiveEngine::moveVirtualSpeakers(const std::vector<VirtualSource>& src) {
     if (!d_ || !running_) return false;
-    auto& d = *d_;
-    if (!d.scene.out.headphones || src.size() != d.sources.size()) return false;
-    std::vector<VirtualSource> ns = d.sources;
+    if (!d_->scene.out.headphones || src.size() != d_->sources.size()) return false;
+    std::vector<VirtualSource> ns = d_->sources;
     for (size_t k = 0; k < ns.size(); ++k) { ns[k].az = src[k].az; ns[k].el = src[k].el; ns[k].dist = src[k].dist; }
-    delete d.retired.exchange(nullptr);
-    std::string err;
-    auto r = makeRenderer(ns, d.capCh, d.scene.out, d.outRate, d.opt, err);
-    if (!r || r->outChannels() != d.scene.outChannels) return false;
-    d.sources = ns;
-    delete d.pending.exchange(r.release());
-    std::lock_guard<std::mutex> lk(d.m);
-    d.scene.sources = ns;
+    std::vector<S3dOutSpeaker> speakers;
+    packSpeakers(d_->scene.out, speakers);
+    std::vector<S3dSource> packed;
+    std::vector<std::vector<float>> weights;
+    packSources(ns, packed, weights);
+    if (s3d_live_replace(d_->live, 1, speakers.data(), (uint32_t)speakers.size(), packed.data(), (uint32_t)packed.size()) != 0)
+        return false;
+    d_->sources = ns;
+    d_->scene.sources = ns;
     return true;
 }
 

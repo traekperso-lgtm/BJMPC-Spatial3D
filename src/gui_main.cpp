@@ -479,7 +479,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nShow) {
     g_m.settings.gainDb = 0; g_m.settings.followCableVolume = true;
     g_m.settings.marginMs = std::clamp(g_m.settings.marginMs, 12, 30);
     g_m.sofaSupported = sofaSupported();
-    g_m.version = "0.9.0";
+    g_m.version = "0.10.0";
     restoreHushedSessions(appDataDir() + L"\\sessions-sans-cable.txt");
     refreshDevices();
     if (!tray) { ShowWindow(g_hwnd, nShow); UpdateWindow(g_hwnd); }

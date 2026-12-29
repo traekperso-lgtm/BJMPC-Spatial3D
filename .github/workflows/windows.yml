@@ -45,6 +45,15 @@ jobs:
           name: Spatial3D-win64
           path: dist
 
+      - name: Zip portable
+        shell: pwsh
+        run: Compress-Archive -Path dist/* -DestinationPath Spatial3D-win64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Spatial3D-win64-zip
+          path: Spatial3D-win64.zip
+
       - name: Installateur (Inno Setup)
         shell: pwsh
         run: |

@@ -471,8 +471,10 @@ fn nth_channel(mask: u32, n: usize) -> Option<ChannelId> {
 }
 
 fn distance_gain(dist_m: f32) -> f32 {
+    // Unité à la distance d’écoute par défaut (2,5 m), comme l’ancien rendu hôte :
+    // ±6 dB, borné. La référence 1,5 m atténuait tout le lit placé à 2,5 m de 4,4 dB.
     let d = dist_m.clamp(0.15, 40.0);
-    (1.5 / d).clamp(0.2, 4.0)
+    (crate::layout::DEFAULT_DIST / d).clamp(0.5, 2.0)
 }
 
 /// Coupure du passe-bas : ~20 kHz à 1 m, plus sombre au loin. Approximation ISO 9613-1

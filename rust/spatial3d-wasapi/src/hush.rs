@@ -13,7 +13,7 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 
-const HUSH_SCALE: f32 = 1.0e-4;
+pub const HUSH_SCALE: f32 = 1.0e-4;
 const EVENT_CONTEXT: windows::core::GUID = windows::core::GUID::from_u128(0x6E3D1C40_8A21_4B77_9C14_537061746933);
 
 #[derive(Clone)]
@@ -128,6 +128,8 @@ struct State {
     saved: Mutex<HashMap<String, Saved>>,
     gain_bits: AtomicU32,
     stop: AtomicBool,
+    /// Capture déjà à plein niveau : la compensation ne doit plus remonter.
+    unity: AtomicBool,
 }
 
 impl State {
@@ -142,6 +144,7 @@ impl State {
 
 fn hush_once(state: &State) {
     let self_pid = unsafe { GetCurrentProcessId() };
+    let mut ratios: Vec<f32> = Vec::new();
     for_each_session(|control| {
         let Some((instance, pid)) = identity(control) else { return };
         if pid == self_pid {
@@ -178,10 +181,38 @@ fn hush_once(state: &State) {
                 let _ = volume.SetMute(false, &EVENT_CONTEXT);
             }
         }
+        let applied = unsafe { volume.GetMasterVolume().unwrap_or(current) };
+        if entry.volume > 1e-6 {
+            ratios.push((applied / entry.volume).clamp(0.0, 1.0));
+        }
     });
     let snapshot: Vec<Saved> = state.saved.lock().unwrap().values().cloned().collect();
     write_journal(&state.journal, &snapshot);
-    state.set_gain(1.0 / HUSH_SCALE);
+    if state.unity.load(Ordering::Relaxed) {
+        state.set_gain(1.0);
+    } else {
+        state.set_gain(compensation_gain(&ratios));
+    }
+}
+
+/// Compensation = 1 / baisse réellement lue. Si une session n’a pas baissé,
+/// on ne multiplie pas : le mélange capturé contient encore ce son à plein niveau.
+fn compensation_gain(ratios: &[f32]) -> f32 {
+    if ratios.is_empty() {
+        return 1.0;
+    }
+    let mut worst = 0.0f32;
+    for &ratio in ratios {
+        if ratio > 0.5 {
+            return 1.0;
+        }
+        worst = worst.max(ratio);
+    }
+    if worst <= 1e-6 {
+        1.0 / HUSH_SCALE
+    } else {
+        (1.0 / worst).clamp(1.0, 1.0 / HUSH_SCALE)
+    }
 }
 
 pub struct Hush {
@@ -197,6 +228,7 @@ impl Hush {
                 saved: Mutex::new(HashMap::new()),
                 gain_bits: AtomicU32::new(1.0f32.to_bits()),
                 stop: AtomicBool::new(false),
+                unity: AtomicBool::new(false),
             }),
             watcher: None,
         }
@@ -206,6 +238,15 @@ impl Hush {
         self.state.gain()
     }
 
+    /// Si la capture n’est pas au niveau baissé, la compensation ferait saturer le limiteur.
+    /// Un pic brut au-dessus de 0,01 ne peut pas venir d’un signal déjà multiplié par 1e-4.
+    pub fn note_raw_peak(&self, peak: f32) {
+        if peak > 0.01 && self.state.gain() > 2.0 {
+            self.state.unity.store(true, Ordering::Relaxed);
+            self.state.set_gain(1.0);
+        }
+    }
+
     pub fn start(&mut self, journal: &str) -> Result<(), String> {
         self.stop();
         let state = Arc::new(State {
@@ -213,6 +254,7 @@ impl Hush {
             saved: Mutex::new(HashMap::new()),
             gain_bits: AtomicU32::new(1.0f32.to_bits()),
             stop: AtomicBool::new(false),
+            unity: AtomicBool::new(false),
         });
         let com = ComGuard::new();
         if !com.ok() {
