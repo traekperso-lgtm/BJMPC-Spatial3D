@@ -507,12 +507,6 @@ static void optionsSection(UiModel& m, UiActions& a) {
     helpMarker("Spatial3D parle directement à la carte son, sans le mélangeur de Windows : latence plus faible "
                "et moins de risques de pops. La carte est alors réservée à Spatial3D. Repli automatique en "
                "mode partagé si la carte refuse.");
-    if (ImGui::Checkbox("Ne pas basculer la sortie Windows", &m.settings.keepDefault)) a.settingsChanged = a.needRestart = true;
-    helpMarker("Cochez si vous préférez choisir « CABLE Input » vous-même dans chaque application.");
-    if (ImGui::Checkbox("Sans VB-Cable (stéréo)", &m.settings.directStereo)) a.settingsChanged = a.needRestart = true;
-    helpMarker("Capte le son des autres applications sans installer de câble. Windows a déjà mélangé ce son en stéréo : "
-               "les positions 5.1 et 7.1 des jeux et des films demandent VB-Cable. La sortie Windows n'est pas changée. "
-               "Windows 10 version 2004 ou plus récent.");
     ImGui::Spacing();
     ImGui::TextDisabled("Démarrage");
     if (ImGui::Checkbox("Avec Windows (zone de notification)", &m.settings.startWithWindows)) {
@@ -524,7 +518,7 @@ static void optionsSection(UiModel& m, UiActions& a) {
     if (ImGui::Button("Rétablir le son normal", ImVec2(-FLT_MIN, 0))) a.restoreSound = true;
     ImGui::PushStyleColor(ImGuiCol_Text, kDim);
     ImGui::PushFont(font(F_SMALL));
-    ImGui::TextWrapped("Spatial3D %s — BJMPC Informatique. Dear ImGui (MIT), VB-Cable (VB-Audio), "
+    ImGui::TextWrapped("Spatial3D %s — BJMPC Informatique. Dear ImGui (MIT), "
                        "HRTF KEMAR (MIT Media Lab).", m.version.c_str());
     ImGui::PopFont();
     ImGui::PopStyleColor();
@@ -542,20 +536,15 @@ static void mainView(UiModel& m, UiActions& a, float s) {
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, on ? v4(153, 27, 27) : v4(17, 148, 136));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, on ? v4(185, 28, 28) : v4(20, 170, 156));
     ImGui::PushFont(font(F_HEAD));
-    ImGui::BeginDisabled((!m.vbCableInstalled && !m.settings.directStereo) || m.liveStarting);
+    ImGui::BeginDisabled(!m.loopbackAvailable || m.liveStarting);
     if (ImGui::Button(m.liveStarting ? "Démarrage…" : on ? "■  Arrêter" : "▶  Activer le son 3D", ImVec2(-FLT_MIN, 46 * s))) a.toggleLive = true;
     ImGui::EndDisabled();
     ImGui::PopFont();
     ImGui::PopStyleColor(3);
-    if (!m.vbCableInstalled && !m.settings.directStereo) {
-        wrappedColored(kAmber, "VB-Cable n'est pas installé (ou l'ordinateur n'a pas redémarré depuis).");
-        if (ImGui::Button("Télécharger VB-Cable", ImVec2(-FLT_MIN, 0))) a.openVbCableSite = true;
-        if (ImGui::Button("Continuer sans VB-Cable (stéréo)", ImVec2(-FLT_MIN, 0))) {
-            m.settings.directStereo = true;
-            a.settingsChanged = true;
-        }
-    } else if (m.settings.directStereo) {
-        wrappedColored(kAmber, "Sans VB-Cable : stéréo seulement. Les positions 5.1 et 7.1 demandent le câble.");
+    if (!m.loopbackAvailable) {
+        wrappedColored(kAmber, "Le son 3D en direct demande Windows 10 version 2004 ou plus récent.");
+    } else if (!m.liveRunning) {
+        wrappedColored(kAmber, "Capture stéréo des autres applications. Windows a déjà mélangé chaque application : les positions 5.1 et 7.1 d'un jeu ou d'un film ne sont pas conservées.");
     }
     if (!m.liveError.empty()) wrappedColored(kRed, m.liveError);
     if (!m.liveWarning.empty()) wrappedColored(kAmber, m.liveWarning);
@@ -596,17 +585,11 @@ static void mainView(UiModel& m, UiActions& a, float s) {
             }
             const int bad = m.underruns + m.captureGlitches;
             if (bad == 0) snprintf(b, sizeof b, "0");
-            else snprintf(b, sizeof b, "%d  (sortie %d · %s %d)", bad, m.underruns,
-                          m.settings.directStereo ? "capture" : "VB-Cable", m.captureGlitches);
+            else snprintf(b, sizeof b, "%d  (sortie %d · capture %d)", bad, m.underruns, m.captureGlitches);
             row("Coupures", b, bad > 3 ? &kAmber : bad == 0 ? &kGreen : nullptr);
-            if (ImGui::IsItemHovered()) {
-                if (m.settings.directStereo)
-                    ImGui::SetTooltip("Sortie : le tampon de Spatial3D s'est vidé (fondu sans clic, la marge grandit seule).\n"
-                                      "Capture : son perdu avant Spatial3D.");
-                else
-                    ImGui::SetTooltip("Sortie : le tampon de Spatial3D s'est vidé (fondu sans clic, la marge grandit seule).\n"
-                                      "VB-Cable : son perdu avant Spatial3D (VB-Cable ou capture en retard).");
-            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Sortie : le tampon de Spatial3D s'est vidé (fondu sans clic, la marge grandit seule).\n"
+                                  "Capture : son perdu avant Spatial3D.");
             row("WASAPI", m.liveOutputMode.rfind("exclusif", 0) == 0 ? "exclusif" : m.liveOutputMode.find("IAudioClient3") != std::string::npos ? "partagé faible latence" : "partagé");
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Capture : %s\nSortie : %s", m.liveCaptureMode.c_str(), m.liveOutputMode.c_str());
@@ -617,11 +600,8 @@ static void mainView(UiModel& m, UiActions& a, float s) {
     if (m.liveRunning && m.underruns + m.captureGlitches > 1) {
         ImGui::PushFont(font(F_SMALL));
         ImGui::PushStyleColor(ImGuiCol_Text, kDim);
-        if (m.captureGlitches > m.underruns && m.settings.directStereo)
+        if (m.captureGlitches > m.underruns)
             ImGui::TextWrapped("Coupures surtout à la capture des autres applications. Redémarrez le son 3D.");
-        else if (m.captureGlitches > m.underruns)
-            ImGui::TextWrapped("Coupures surtout côté VB-Cable : ouvrez « VB-Audio Virtual Cable Control Panel » et "
-                               "augmentez sa latence (Max Latency), puis redémarrez le son 3D.");
         else if (m.settings.lowLatency)
             ImGui::TextWrapped("Coupures côté sortie : la marge s'agrandit toute seule. Si elles continuent, Spatial3D "
                                "repassera de lui-même en latence standard.");

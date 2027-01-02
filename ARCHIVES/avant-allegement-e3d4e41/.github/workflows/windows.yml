@@ -1,0 +1,108 @@
+# Compile Spatial3D pour Windows à chaque push (sans FFmpeg : moteur temps réel seul) et publie un zip prêt à l'emploi
+# et un installateur Spatial3D-x.y.z-Setup.exe (onglet Actions > dernière exécution > Artifacts)
+name: Windows
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: libmysofa (HRTF mesurées)
+        run: vcpkg install libmysofa:x64-windows
+
+      - name: Configuration
+        shell: pwsh
+        run: >
+          cmake -S . -B build -A x64
+          -DS3D_WITH_MYSOFA=ON
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+
+      - name: Compilation
+        run: cmake --build build --config Release
+
+      - name: Tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Paquet
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item build/Release/Spatial3D.exe, build/Release/spatial3d-cli.exe dist/
+          Copy-Item build/Release/*.dll dist/ -ErrorAction SilentlyContinue
+          Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows" -Recurse -Filter *.sofa |
+            Copy-Item -Destination dist/
+          Copy-Item README.md, Spatial3D-temps-reel.bat dist/
+          "Taille du paquet : {0:N1} Mo" -f ((Get-ChildItem dist -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Spatial3D-win64
+          path: dist
+
+      - name: Installateur (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y | Out-Null }
+          if (-not (Test-Path $iscc)) { throw 'Inno Setup introuvable' }
+          $e = $null; [void][Management.Automation.Language.Parser]::ParseFile("$PWD/installer/vbcable.ps1", [ref]$null, [ref]$e)
+          if ($e) { $e | ForEach-Object { Write-Output "::error file=vbcable.ps1::$($_.Message)" }; exit 1 }
+          $v = (Select-String -Path CMakeLists.txt -Pattern 'project\(Spatial3D VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          & $iscc "/DAppVersion=$v" "/DSourceDir=..\dist" installer/Spatial3D.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC : code $LASTEXITCODE" }
+          Get-ChildItem installer-out | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Spatial3D-Setup
+          path: installer-out
+
+      # Release automatique : quand la version de CMakeLists.txt n'a pas encore de tag, on cree
+      # le tag vX.Y.Z et la Release avec le zip Windows pret a l'emploi.
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path CMakeLists.txt -Pattern 'project\(Spatial3D VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          $exists = git ls-remote --tags origin "refs/tags/v$v"
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "new=$(if ($exists) { 'false' } else { 'true' })" >> $env:GITHUB_OUTPUT
+          Write-Host "Version $v - nouvelle : $(-not $exists)"
+
+      - name: Zip de la release
+        if: github.ref == 'refs/heads/main' && steps.ver.outputs.new == 'true'
+        shell: pwsh
+        run: Compress-Archive -Path dist/* -DestinationPath "Spatial3D-v${{ steps.ver.outputs.version }}-win64.zip"
+
+      - name: Release GitHub
+        if: github.ref == 'refs/heads/main' && steps.ver.outputs.new == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Spatial3D v${{ steps.ver.outputs.version }}
+          files: |
+            installer-out/Spatial3D-${{ steps.ver.outputs.version }}-Setup.exe
+            Spatial3D-v${{ steps.ver.outputs.version }}-win64.zip
+          body: |
+            Spatial3D pour Windows 10/11 (64 bits) - BJMPC Informatique.
+
+            **Installation** : téléchargez `Spatial3D-${{ steps.ver.outputs.version }}-Setup.exe` et lancez-le.
+            Aucun droit administrateur pour Spatial3D ; il propose d'installer VB-Cable s'il manque (autorisation
+            administrateur, puis redémarrage). Une version déjà installée est mise à jour, réglages conservés.
+            Désinstallation depuis Paramètres > Applications (la sortie audio normale est remise).
+
+            L'installateur n'est pas signé : si Windows SmartScreen affiche « Éditeur inconnu », cliquez sur
+            « Informations complémentaires » puis « Exécuter quand même ».
+
+            Version portable : décompressez le zip et lancez `Spatial3D.exe` (VB-Cable à installer soi-même).

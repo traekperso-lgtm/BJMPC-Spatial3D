@@ -1,4 +1,4 @@
-// Spatial3D — capture du son des autres applications, sans VB-Cable (Windows 10 2004+).
+// Spatial3D — capture du son des autres applications (Windows 10 2004+).
 // La capture par processus est stéréo : Windows a déjà mélangé chaque application.
 // Les sessions des autres applications sont baissées d'un facteur fixe, puis ce facteur
 // est compensé à la capture, pour que seul le son spatialisé sorte des haut-parleurs.
@@ -45,7 +45,6 @@ public:
 private:
     struct Impl;
     Impl* d_;
-    void hushOnce();
 };
 
 // Rétablit les volumes notés dans le journal, puis l'efface. Sans journal, ne fait rien.

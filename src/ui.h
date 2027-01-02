@@ -18,9 +18,9 @@ struct UiModel {
     Settings settings;           // modifiable par l'interface
     std::vector<UiDevice> outputs;
     int outputSel = -1;          // index dans outputs (sortie réellement utilisée)
-    bool vbCableInstalled = true;
+    bool loopbackAvailable = true;
     bool sofaSupported = false;
-    std::string version = "0.8.0";
+    std::string version = "0.9.0";
 
     // Temps réel
     bool liveRunning = false, liveIdle = true, liveStarting = false;
@@ -49,7 +49,6 @@ struct UiActions {
     bool gainChanged = false;
     bool startWithWindowsChanged = false;
     bool restoreSound = false;
-    bool openVbCableSite = false;
 };
 
 void uiSetupStyle(float scale);

@@ -198,3 +198,29 @@ pub fn default_mask(channels: usize) -> u32 {
 pub fn wrap_az(a: f32) -> f32 {
     wrap_deg(a)
 }
+
+/// Disposition libre : une enceinte par couple (azimut, élévation), hors LFE.
+/// Sert aux layouts qui ne sont pas dans la liste ITU nommée.
+pub fn layout_from_speakers(name: &str, speakers: &[(f32, f32)]) -> Result<Layout, String> {
+    if speakers.is_empty() || speakers.len() > 32 {
+        return Err("disposition libre : 1 à 32 enceintes".into());
+    }
+    let mut out = Layout {
+        name: name.to_string(),
+        speakers: Vec::with_capacity(speakers.len()),
+        headphones: false,
+    };
+    for (i, &(az, el)) in speakers.iter().enumerate() {
+        if !az.is_finite() || !el.is_finite() {
+            return Err("angle d’enceinte non fini".into());
+        }
+        out.speakers.push(Speaker {
+            id: ChannelId::from_i32(i as i32),
+            az,
+            el,
+            dist: DEFAULT_DIST,
+            lfe: false,
+        });
+    }
+    Ok(out)
+}
