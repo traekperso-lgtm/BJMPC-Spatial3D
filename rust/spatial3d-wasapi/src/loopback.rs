@@ -1,4 +1,4 @@
-//! Capture stéréo du son des autres applications, sans VB-Cable.
+//! Capture stéréo du son des autres applications. Windows a déjà mélangé chaque application.
 
 use crate::com::{ComGuard, Event, Mmcss};
 use std::sync::{Arc, Mutex};
@@ -119,7 +119,7 @@ pub struct Loopback {
 impl Loopback {
     pub fn open(rate: i32) -> Result<Self, String> {
         if !process_loopback_available() {
-            return Err("La capture sans VB-Cable demande Windows 10 version 2004 ou plus recent.".into());
+            return Err("La capture des autres applications demande Windows 10 version 2004 ou plus recent.".into());
         }
         let activate = activate_fn().ok_or("ActivateAudioInterfaceAsync introuvable")?;
         let com = ComGuard::new();
@@ -169,7 +169,7 @@ impl Loopback {
             &mut operation,
         );
         if hr.is_err() {
-            return Err(format!("Capture sans VB-Cable refusee (HRESULT 0x{:08X})", hr.0 as u32));
+            return Err(format!("Capture des autres applications refusee (HRESULT 0x{:08X})", hr.0 as u32));
         }
         let _ = WaitForSingleObject(done.0, 5000);
         if !operation.is_null() {
@@ -182,7 +182,7 @@ impl Loopback {
             .unwrap_or((HRESULT(0x8000_4005u32 as i32), None));
         if activate_hr.is_err() || unk.is_none() {
             return Err(format!(
-                "Capture sans VB-Cable refusee (HRESULT 0x{:08X})",
+                "Capture des autres applications refusee (HRESULT 0x{:08X})",
                 activate_hr.0 as u32
             ));
         }
@@ -219,7 +219,7 @@ impl Loopback {
             channels: 2,
             rate,
             period_ms: 10.0,
-            mode: "stereo sans VB-Cable".into(),
+            mode: "stereo des autres applications".into(),
             conv: Vec::new(),
         })
     }

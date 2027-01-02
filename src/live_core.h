@@ -1,5 +1,5 @@
 // Spatial3D — briques portables du mode temps réel
-// Deux cartes son n'ont jamais exactement la même horloge (VB-Cable, la vraie carte), et une carte
+// La capture et la carte de sortie n'ont jamais exactement la même horloge, et une carte
 // virtuelle livre le son par paquets irréguliers. On rééchantillonne donc en continu avec un rapport
 // ajusté par un régulateur PI qui surveille le POINT BAS du tampon (et non sa moyenne, faussée par
 // les paquets), et la marge de sécurité grandit automatiquement après une coupure.
@@ -56,7 +56,7 @@ private:
 class DriftController {
 public:
     // Plancher de la marge : en dessous, le moindre pic d'un pilote (Wi-Fi, carte graphique…) ou un
-    // paquet de VB-Cable en retard suffit à vider le tampon. 12 ms laissent de la place à ces aléas.
+    // paquet de capture en retard suffit à vider le tampon. 12 ms laissent de la place à ces aléas.
     static constexpr double kFloorMs = 12;
     // Une coupure interdit de redescendre à ce niveau pendant 30 min (au lieu de 10)
     static constexpr double kRememberSec = 1800;
